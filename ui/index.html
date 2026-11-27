@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+<title>Stellar Companions</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="pages.css">
+<script defer src="config.js"></script>
+<script defer src="codex-data.js"></script>
+<script defer src="combat-data.js"></script>
+<script defer src="mock-runtime.js"></script>
+<script defer src="pages.js"></script>
+<script defer src="squad.js"></script>
+<script defer src="codex.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="top panel">
+    <div class="title-drag" aria-hidden="true"></div>
+    <div class="brand"><div class="glyph"><i></i></div><div><b>Stellar Companions</b><small id="brand-sub">SQUAD LINK · 剑星同伴</small></div></div>
+    <nav class="tabs" role="tablist" aria-label="页面">
+      <button id="tab-squad" role="tab" type="button" data-page="squad" aria-controls="squad-page" aria-selected="true">小队</button>
+      <button id="tab-codex" role="tab" type="button" data-page="codex" aria-controls="codex-page" aria-selected="false" tabindex="-1">图鉴</button>
+      <button id="tab-hotkeys" role="tab" type="button" data-page="hotkeys" aria-controls="aux-page" aria-selected="false" tabindex="-1">热键</button>
+      <button id="tab-settings" role="tab" type="button" data-page="settings" aria-controls="aux-page" aria-selected="false" tabindex="-1">设置</button>
+    </nav>
+    <div class="link" role="status" data-connected="false"><i aria-hidden="true"></i><span id="link-state">游戏未连接</span></div>
+    <div id="window-controls" hidden>
+      <button type="button" data-window="minimize"><span class="min-icon" aria-hidden="true"></span></button>
+      <button type="button" data-window="close"><span class="close-icon" aria-hidden="true"></span></button>
+    </div>
+  </header>
+  <main id="squad-page" class="stage" role="tabpanel" aria-labelledby="tab-squad">
+    <aside class="rail panel ticks">
+      <h3><span>SQUAD</span><span id="count">0 / 3 ACTIVE</span></h3>
+      <div id="units" role="group"></div>
+      <div id="squad-guest" class="unit" data-on="1" hidden>
+        <div class="who"><b></b><span class="state"></span><small class="guest-combat-note" hidden></small></div>
+        <div class="unit-actions">
+          <div class="seg guest-combat" role="group" hidden>
+            <button type="button" data-guest-fight="true"></button>
+            <button type="button" data-guest-fight="false"></button>
+          </div>
+          <button class="ghost" type="button" data-dismiss-guest></button>
+        </div>
+      </div>
+      <div class="all">
+        <button class="ghost" type="button" data-all="summon_all">全体召唤</button>
+        <button class="ghost" type="button" data-all="recall_all">全体召回</button>
+        <button class="ghost" type="button" data-all="dismiss_all">全体解散</button>
+        <button class="ghost" type="button" data-all="hold">全体待命</button>
+      </div>
+      <div class="hint" id="squad-hint"></div>
+      <div class="readout"><span>MOD LOAD <b id="ms">—</b></span><span>FRAME <span id="frame">—</span></span></div>
+    </aside>
+    <section class="detail panel ticks" id="detail">
+      <div class="glow" aria-hidden="true"></div>
+      <div class="head" id="head"></div>
+      <div class="grid" id="grid"></div>
+    </section>
+  </main>
+  <main id="codex-page" class="detail panel ticks" role="tabpanel" aria-labelledby="tab-codex" hidden>
+    <div class="head codex-head">
+      <h1 class="name">图鉴</h1>
+      <div class="codex-tools">
+        <input id="codex-search" type="search" placeholder="搜索角色" aria-label="搜索角色">
+        <div id="codex-filters" class="seg" role="group" aria-label="分类">
+          <button type="button" data-section="all" aria-pressed="true">全部</button>
+          <button type="button" data-section="npc" aria-pressed="false">人物</button>
+          <button type="button" data-section="monster" aria-pressed="false">怪物</button>
+          <button type="button" data-section="boss" aria-pressed="false">Boss</button>
+        </div>
+      </div>
+    </div>
+    <div id="codex-grid" class="grid codex-grid"></div>
+    <p id="codex-empty" class="desc" role="status" hidden></p>
+    <template id="codex-card">
+      <article class="card codex-card">
+        <div class="codex-summary">
+          <img alt="" loading="lazy" decoding="async" width="54" height="54" hidden>
+          <div>
+            <h2></h2>
+            <p class="codex-section"></p>
+            <p class="codex-health"></p>
+            <p class="codex-combat"></p>
+          </div>
+        </div>
+        <select class="codex-variants" hidden></select>
+        <button class="ghost" type="button"></button>
+      </article>
+    </template>
+  </main>
+  <section id="aux-page" class="detail panel ticks" role="tabpanel" aria-labelledby="tab-hotkeys" hidden></section>
+</div>
+<div id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

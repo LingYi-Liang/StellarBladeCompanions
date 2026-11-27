@@ -1,0 +1,11 @@
+# Build output
+dist/
+qa-host-build/
+backups/
+**/__pycache__/
+*.pyc
+*.dmp
+*.tmp
+
+# Local development scratch
+.lab/

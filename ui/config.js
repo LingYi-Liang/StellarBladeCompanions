@@ -1,0 +1,59 @@
+/* Shared config defaults and normalization for the squad, hotkeys and preview. */
+(() => {
+  const ids = ["raven", "tachy", "scarlet"];
+  const forms = {raven: "human", tachy: "human", scarlet: "boss"};
+  const keyboard = {raven: "F6", tachy: "F7", scarlet: "F8", recall_all: "F9"};
+  const gamepad = {
+    modifier: "Gamepad_LeftShoulder", raven: "Gamepad_DPad_Left", tachy: "Gamepad_DPad_Up",
+    scarlet: "Gamepad_DPad_Right", recall_all: "Gamepad_DPad_Down",
+  };
+  const holdKeys = {
+    keyboard: ["F10", "F11", "F12", "F5", "F4", "F3"],
+    gamepad: ["Gamepad_FaceButton_Top", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left",
+      "Gamepad_FaceButton_Bottom", "Gamepad_RightShoulder", "Gamepad_LeftThumbstick", "Gamepad_RightThumbstick"],
+  };
+
+  function bindings(defaultKeys, inputKeys, device) {
+    const keys = {...defaultKeys, ...inputKeys};
+    // An older config may already use the new default for another action.
+    if (keys.hold_all === undefined) {
+      const used = new Set(Object.values(keys).map(key => String(key).toLowerCase()));
+      keys.hold_all = holdKeys[device].find(key => !used.has(key.toLowerCase()));
+    }
+    return keys;
+  }
+
+  function companion(id, overrides = {}) {
+    const survival = {regen: true, regen_rate: 2, revive: true, revive_delay: 20, ...overrides.survival};
+    if (Number.isInteger(survival.regen_rate) && survival.regen_rate > 10 && survival.regen_rate <= 20) {
+      survival.regen_rate = 10;
+    }
+    return {
+      form: forms[id], stance: "retaliate", follow: "mid", sprint: true, regroup: true,
+      ...overrides,
+      survival,
+      scaling: {
+        daily: {damage: 100, taken: 100, ...overrides.scaling?.daily},
+        boss: {damage: 120, taken: 70, ...overrides.scaling?.boss},
+      },
+    };
+  }
+
+  function defaults(input = {}) {
+    return {
+      default_stance: "retaliate", sprint: true, restore_squad: false, pass_through: true,
+      ...input,
+      notices: typeof input.notices === "boolean" ? input.notices : true,
+      tribe_mode: input.tribe_mode === "drone" ? "drone" : "npc",
+      keys: {
+        keyboard: bindings(keyboard, input.keys?.keyboard, "keyboard"),
+        gamepad: bindings(gamepad, input.keys?.gamepad, "gamepad"),
+      },
+      companions: Object.fromEntries(ids.map(id => [id, companion(id, {
+        stance: input.default_stance ?? "retaliate", sprint: input.sprint ?? true, ...input.companions?.[id],
+      })])),
+    };
+  }
+
+  window.SCConfig = {defaults, companion};
+})();

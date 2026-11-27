@@ -1,0 +1,318 @@
+/* Hotkeys and Settings use the B2 panel, card, segment and cut-line treatments. */
+#aux-page {
+  --c: var(--teal);
+}
+
+.aux-head {
+  align-items: center;
+}
+
+.aux-head .reset {
+  padding: 0 14px;
+}
+
+.aux-grid {
+  align-content: start;
+  min-height: 0;
+}
+
+.aux-grid .row > span,
+.aux-grid .row > div > span {
+  font-size: 13px;
+}
+
+.bindings {
+  border-collapse: collapse;
+  font-size: 13px;
+  table-layout: fixed;
+  width: 100%;
+}
+
+.bindings th,
+.bindings td {
+  border-bottom: 1px dashed var(--line);
+  padding: 8px 0;
+  text-align: left;
+}
+
+.bindings thead th {
+  color: var(--ink-3);
+  font: 600 11px var(--mono);
+  letter-spacing: 1px;
+}
+
+.bindings tbody th {
+  font-weight: 500;
+}
+
+.binding {
+  display: inline-grid;
+  align-items: center;
+  justify-items: center;
+  min-width: 168px;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: calc(100% - 8px);
+  padding: 0 10px;
+}
+
+.binding > span {
+  grid-area: 1 / 1;
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
+}
+
+.binding .binding-key {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+}
+
+.binding kbd {
+  background: #fff;
+  border: 1px solid var(--line-2);
+  font: 600 11px var(--mono);
+  padding: 2px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.binding-listen {
+  opacity: 0;
+  transform: translateY(3px);
+}
+
+.binding[aria-pressed="true"] {
+  border-color: var(--c);
+  color: var(--ink);
+}
+
+.binding[aria-pressed="true"] .binding-key {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+.binding[aria-pressed="true"] .binding-listen {
+  opacity: 1;
+  transform: none;
+}
+
+.aux-note {
+  margin: 4px 0 0;
+  min-height: 17px;
+  color: var(--rose);
+  font-size: 12px;
+}
+
+.path-form {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) auto auto;
+  gap: 6px;
+}
+
+.path-form input {
+  min-width: 0;
+  border: 1px solid var(--line-2);
+  background: rgba(255, 255, 255, .5);
+  color: var(--ink);
+  font: 500 12px var(--mono);
+  padding: 0 10px;
+}
+
+.path-form button,
+.aux-actions .ghost {
+  padding: 0 10px;
+}
+
+.aux-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.aux-actions .ghost {
+  height: auto;
+  min-height: 34px;
+}
+
+.aux-grid .ghost:disabled {
+  color: var(--ink-3);
+  border-color: var(--line);
+  cursor: not-allowed;
+}
+
+.aux-tribe button {
+  padding: 5px 8px;
+  height: auto;
+  min-height: 34px;
+}
+
+.aux-restore {
+  margin-top: 8px;
+}
+
+.aux-language {
+  max-width: 280px;
+}
+
+.aux-scenarios {
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+.aux-diagnostics summary {
+  font: 600 13.5px var(--font-d);
+  cursor: pointer;
+}
+
+.aux-diagnostics summary:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.aux-diagnostics dl {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 7px 12px;
+  margin: 12px 0;
+  font-size: 12px;
+}
+
+.aux-diagnostics dt {
+  color: var(--ink-2);
+}
+
+.aux-diagnostics dd,
+.aux-diagnostics pre {
+  font: 500 11px var(--mono);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.aux-diagnostics pre {
+  max-height: 240px;
+  overflow: auto;
+  background: rgba(255, 255, 255, .5);
+  border: 1px solid var(--line);
+  padding: 10px;
+  margin-top: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .binding > span { transition: none; }
+}
+
+.codex-head {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.codex-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#codex-search,
+.codex-variants {
+  min-width: 0;
+  height: 36px;
+  padding: 0 9px;
+  font: 500 13px var(--font);
+  color: var(--ink);
+  background: rgba(255, 255, 255, .5);
+  border: 1px solid var(--line-2);
+}
+
+.codex-variants:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+#codex-filters button {
+  padding: 0 10px;
+}
+
+.codex-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(205px, 100%), 1fr));
+  align-content: start;
+}
+
+.codex-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.codex-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  overflow-wrap: anywhere;
+}
+
+.codex-summary img {
+  object-fit: cover;
+  clip-path: polygon(0 0, 82% 0, 100% 18%, 100% 100%, 18% 100%, 0 82%);
+}
+
+.codex-summary h2 {
+  margin: 0;
+  font: 600 16px var(--font-d);
+}
+
+.codex-summary p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.codex-card .ghost {
+  margin-top: auto;
+}
+
+.rail:has(#squad-guest:not([hidden])) #units {
+  padding-bottom: 0;
+}
+
+#squad-guest {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-block: 5px;
+}
+
+#squad-guest b {
+  overflow-wrap: anywhere;
+}
+
+#squad-guest .state {
+  white-space: normal;
+}
+
+.guest-combat button {
+  height: 24px;
+  padding-inline: 8px;
+}
+
+@media (max-height: 680px) {
+  .rail:has(#squad-guest:not([hidden])) {
+    gap: 8px;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+
+  .rail:has(#squad-guest:not([hidden])) #units {
+    gap: 6px;
+  }
+
+  .rail:has(#squad-guest:not([hidden])) #units .unit {
+    padding-block: 6px;
+  }
+
+  .rail:has(#squad-guest:not([hidden])) .hint {
+    padding: 7px 8px;
+    line-height: 1.4;
+  }
+}

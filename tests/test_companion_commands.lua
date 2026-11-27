@@ -1,0 +1,1084 @@
+package.path = "runtime/Scripts/?.lua;" .. package.path
+
+local json = require("sc_json")
+local Config = require("sc_config")
+local roster = require("sc_roster")
+local guestClass = "/Script/SB.SBCharacter"
+local guests = {
+    M_Mann = {id = "guest", characterRow = "M_Mann", characterId = 59010, boss = true},
+    N_Adam = {id = "guest", characterRow = "N_Adam", characterId = 30140},
+}
+local installs = {}
+local tree = {}
+function tree.install(actor, definition, stance, uid, skills)
+    installs[#installs + 1] = {actor = actor, id = definition.id, stance = stance, uid = uid,
+        form = definition.form, skills = skills}
+    assert(stance == "passive" or #skills > 0)
+    assert(actor.rowIsRestored(), "CharacterTable must be restored before starting the tree")
+    if actor.onInstall then actor.onInstall() end
+    if actor.treeError then return nil, actor.treeError end
+    return true
+end
+function tree.installNative(actor, asset)
+    installs[#installs + 1] = {actor = actor, id = "guest", stance = "native", asset = asset}
+    assert(actor.rowIsRestored(), "CharacterTable must be restored before starting the native tree")
+    if actor.nativeTreeError then return nil, actor.nativeTreeError end
+    return true
+end
+package.loaded.sc_tree = tree
+package.loaded.sc_skills = {new = function(env)
+    return {audit = function(_, definition)
+        assert(definition.id ~= "guest", "guests must never audit attack skills")
+        return env.noApprovedSkills and {} or {definition.skills[1]}
+    end}
+end}
+local Companions = require("sc_companions")
+
+local function fname(value)
+    return {ToString = function() return value end}
+end
+
+local function valid(fields)
+    fields.IsValid = function(self) return not self.destroyed end
+    return fields
+end
+
+local function copy(vec, x, y, z)
+    return {X = vec.X + (x or 0), Y = vec.Y + (y or 0), Z = vec.Z + (z or 0)}
+end
+
+local function fixture()
+    local f = {ms = 0, writes = {}, scans = {}, requests = {}, projections = {}, teleports = {}, deaths = {},
+        logs = {}, actors = {}, nav = true, grounded = true, dlc = true, saved = nil, nextAddress = 400,
+        notifications = {}, treeLookups = {}, treeAssets = {}}
+    local ids, rows, originals = {}, {}, {}
+    local classes, stance = {}, {}
+    for _, id in ipairs(roster.order) do
+        for _, def in ipairs(roster[id].forms) do
+            ids[def.characterId] = def
+            originals[def.characterRow] = {tribe = def.boss and "Monster" or "NPC", actorType = def.boss and 4 or 2}
+            local original = originals[def.characterRow]
+            rows[def.characterRow] = {ID = def.characterId, Tribe = fname(original.tribe), ActorType = original.actorType,
+                MaxHP = 1000.0, HPRegenPerSecond = 5.0, PhysicAttackPower = 150.0}
+            f.actors[def.className], classes[def.classPath] = {}, valid{}
+            stance[def.characterRow] = {ID = def.characterId, RunSpeed = 150, JoggingRunSpeed = 175, WalkSpeed = 90}
+        end
+    end
+    for row, def in pairs(guests) do
+        ids[def.characterId] = def
+        local original = {tribe = def.boss and "Monster" or "TribeNoCheck", actorType = def.boss and 4 or 2}
+        originals[row] = original
+        rows[row] = {ID = def.characterId, Tribe = fname(original.tribe), ActorType = original.actorType,
+            MaxHP = 1000.0, HPRegenPerSecond = 5.0, PhysicAttackPower = 150.0}
+    end
+    rows.N_Adam.BehaviorTreeRes = "/Game/GameDesign/Combat/BehaviorTree/NPC/N_Default_AI"
+    f.rows, f.originals = rows, originals
+    f.stance = stance
+    local world = valid{GetAddress = function() return 100 end}
+    local movement = valid{IsMovingOnGround = function() return f.grounded end}
+    local pawn = valid{GetMovementComponent = function() return movement end,
+        K2_GetActorLocation = function() return {X = 1000, Y = 2000, Z = 40} end,
+        K2_GetActorRotation = function() return {Yaw = 0} end}
+    local nav = valid{K2_ProjectPointToNavigation = function(_, context, point, out, navData, filter, extent)
+        assert(context == pawn and navData == nil and filter == nil)
+        -- EVE's ground (extent Z 200) always resolves; candidates (extent Z 120) are counted.
+        if extent.Z == 200 then out.ProjectedLocation = {X = point.X, Y = point.Y, Z = 33}; return true end
+        assert(extent.X == 80 and extent.Y == 80 and extent.Z == 120)
+        f.projections[#f.projections + 1] = point
+        if f.nav == false or f.nav == "try-next" and #f.projections == 1 then return false end
+        out.ProjectedLocation = {X = point.X, Y = point.Y, Z = 33}
+        return true
+    end,
+    FindPathToLocationSynchronously = function(_, context, from, to)
+        assert(context == pawn)
+        local length = math.sqrt((from.X - to.X)^2 + (from.Y - to.Y)^2)
+        return valid{IsPartial = function() return false end, GetPathLength = function() return length end}
+    end}
+    local tableObject = valid{FindRow = function(_, name) return rows[name] end}
+    function f:add(id, location, options)
+        options = options or {}
+        local def = assert(guests[id] or roster.select(id, options.form))
+        self.nextAddress = self.nextAddress + 1
+        local address = options.address or self.nextAddress
+        local tags = setmetatable({}, {__newindex = function(tags, i, value)
+            assert(type(value) == "table" and type(value.ToString) == "function", "Actor Tags use FName elements")
+            if not options.dropTag then rawset(tags, i, value) end
+        end})
+        local tribe = self.manager and self.manager.config.tribe_mode == "drone" and "Drone" or "NPC"
+        local actor = valid{Tags = tags, Tribe = fname(options.tribe or tribe), pos = copy(location),
+            bHidden = options.hidden == true, treeError = options.treeError,
+            rowIsRestored = function() return f:rowIsRestored(id, def.form) end,
+            CharacterMovement = valid{MaxRunSpeedOverride = 150},
+            GetAddress = function() return address end, GetWorld = function() return world end,
+            K2_GetActorLocation = function(self) return self.pos end,
+            SetActorHiddenInGame = function(self, hidden) self.bHidden = hidden end,
+            SetActorEnableCollision = function(self, collision) self.collision = collision end,
+            GetVelocity = function() return {X = 0, Y = 0, Z = 0} end, GetLastMoveType = function() return 0 end,
+            BrainComponent = valid{StopLogic = function(_, reason) options.stopped = reason end},
+            K2_DestroyActor = function(self)
+                if options.rejectDestroy then return false end
+                assert(self.CharacterMovement.MaxRunSpeedOverride == 150, "restore pooled speed before destruction")
+                f.deaths[#f.deaths + 1] = {time = f.ms, id = id, actor = self, stopped = options.stopped}
+                self.destroyed = true
+            end,
+            K2_TeleportTo = function(self, point, rot)
+                f.teleports[#f.teleports + 1] = {time = f.ms, actor = self, id = id, point = point, rotation = rot}
+                if options.rejectTeleport then return false end
+                self.pos = copy(point, options.badReadback and 150 or 0)
+                return true
+            end,
+        }
+        if def.className then table.insert(self.actors[def.className], actor) end
+        if self.notifications[def.classPath] then self.notifications[def.classPath](actor) end
+        if self.notifications[guestClass] and not options.suppressNotification then
+            self.notifications[guestClass](actor)
+        end
+        return actor
+    end
+    local controller = valid{PlayerState = valid{PlayerId = 511}, ServerRequest_CreateActor = function(_, ...)
+        local idNum, point, rotation, flagA, flagB, player, zeroA, zeroB, none, flagC = ...
+        assert(select("#", ...) == 10 and flagA == false and flagB == true and flagC == false)
+        assert(player == 511 and zeroA == 0 and zeroB == 0 and none:ToString() == "None")
+        assert(point.Z == 123 and rotation.Pitch == 0 and rotation.Roll == 0)
+        local def = assert(ids[idNum])
+        local row = rows[def.characterRow]
+        local tribe = f.manager.config.tribe_mode == "drone" and "Drone" or "NPC"
+        assert(row.Tribe:ToString() == tribe)
+        assert(row.ActorType == (def.boss and 3 or 2))
+        f.requests[#f.requests + 1] = {time = f.ms, id = def.id, form = def.form, point = point, rotation = rotation,
+            row = def.characterRow, characterId = idNum}
+        if f.request then return f.request(def.id, point, rotation, def) end
+        f:add(def.id == "guest" and def.characterRow or def.id, point, {form = def.form, tribe = tribe})
+    end}
+    local env = {FName = fname,
+        StaticFindObject = function(path)
+            assert(path ~= guestClass, "guest spawn uses the row ID without class resolution")
+            if path == "/Script/NavigationSystem.Default__NavigationSystemV1" then return nav end
+            if path == "/Game/Local/Data/CharacterTable.CharacterTable" then return tableObject end
+            if path:find("/BehaviorTree/", 1, true) then
+                f.treeLookups[#f.treeLookups + 1] = path
+                return f.treeAssets[path]
+            end
+            assert(not path:find("CharacterStanceTable", 1, true), "legacy option must not resolve the shared speed table")
+            assert(not path:find("CharacterTribeTable", 1, true), "spawn must not resolve the relation table")
+            if path ~= roster.scarlet.classPath or f.dlc then return classes[path] end
+        end,
+        FindAllOf = function(className)
+            f.scans[#f.scans + 1] = {className = className, time = f.ms}
+            return assert(f.actors[className])
+        end,
+        NotifyOnNewObject = function(path, callback)
+            assert((classes[path] or path == guestClass) and not f.notifications[path], "register each path once")
+            f.notifications[path] = callback
+        end,
+    }
+    f.env = env
+    local fs = {
+        read = function(path) assert(path == "Runtime/squad.json"); return f.saved end,
+        writeAtomic = function(path, data)
+            assert(path == "Runtime/squad.json")
+            f.writes[#f.writes + 1] = assert(json.decode(data))
+            f.saved = data
+            return true
+        end,
+    }
+    f.ctx = {pawn = pawn, controller = controller, worldKey = "100"}
+    f.options = {root = "Runtime", session = "test-session", env = env, fs = fs,
+        loop = {}, clock = function() return f.ms / 1000 end,
+        log = {write = function(_, key, message, signature)
+            f.logs[#f.logs + 1] = {key = key, message = message, signature = signature}
+        end},
+        config = {default_stance = "passive", restore_squad = true, sprint = true},
+    }
+    f.manager = Companions.new(f.options)
+    function f:tick(ms, state)
+        assert(ms >= self.ms)
+        self.ms = ms
+        self.manager:pump(self.ctx, state or "playable", function() return not self.blockWrite end)
+    end
+    function f:issue(command, args)
+        local continuation = self.manager:command(command, args)
+        assert(type(continuation) == "function" and continuation() == nil, "expected a deferred " .. command .. " receipt")
+        return continuation
+    end
+    function f:rowIsRestored(id, form)
+        local key = (guests[id] or roster.select(id, form)).characterRow
+        local row, original = self.rows[key], self.originals[key]
+        return row.Tribe:ToString() == original.tribe and row.ActorType == original.actorType
+            and row.MaxHP == 1000 and row.HPRegenPerSecond == 5 and row.PhysicAttackPower == 150
+    end
+    return f
+end
+
+local function expect(ok, code, pass, why, message, data)
+    assert(pass == ok and why == code, ("expected %s/%s, got %s/%s"):format(tostring(ok), code, tostring(pass), tostring(why)))
+    assert(type(message) == "string" and type(data.messageZh) == "string")
+    return data
+end
+
+do
+    local f = fixture()
+    f.nav = "try-next"
+    local pos = {X = 1000, Y = 2000, Z = 40}
+    local plot = f:add("raven", pos, {tribe = "Monster"})
+    local other, spawned
+    f.request = function(id, p)
+        plot.pos = copy(p)
+        spawned = f:add(id, copy(p, 10))
+        other = f:add(id, copy(p, 45))
+        f:add(id, copy(p, 400.1))
+        f:add(id, copy(p, 0), {hidden = true})
+    end
+    f:tick(0)
+    local receipt = f:issue("summon", {id = "raven"})
+    expect(false, "busy", f.manager:command("recall", {id = "raven"}))
+    f:tick(0)
+    assert(#f.projections == 2 and #f.requests == 1 and #f.scans == 0)
+    assert(not f:rowIsRestored("raven"))
+    local request = f.requests[1]
+    assert(request.id == "raven" and math.abs(request.rotation.Yaw - 30) < 0.0001)
+    assert(math.abs(request.point.X - (1000 + 300 * math.cos(math.rad(210)))) < 0.0001)
+    assert(math.abs(request.point.Y - (2000 + 300 * math.sin(math.rad(210)))) < 0.0001)
+    assert(f.manager:status()[1].state == "spawning")
+    f:tick(399)
+    assert(#f.scans == 0 and receipt() == nil and not f:rowIsRestored("raven"))
+    f.blockWrite = true
+    f:tick(400)
+    assert(#f.scans == 0 and f:rowIsRestored("raven"))
+    assert(receipt() == nil and #f.writes == 0)
+    assert(#plot.Tags == 0 and #other.Tags == 0 and installs[#installs].actor == spawned)
+    f.blockWrite = false
+    f:tick(500)
+    local data = expect(true, "ok", receipt())
+    assert(spawned.Tags[1]:ToString() == "StellarCompanions:" .. data.uid)
+    assert(f.writes[1].active.raven and #f.writes == 1)
+    local status = f.manager:status()[1]
+    assert(status.id == "raven" and status.uid == data.uid and status.stance == "passive" and not status.hidden)
+    local timing
+    for _, line in ipairs(f.logs) do
+        if line.message:match("^Summon raven ok ") then timing = line.message end
+    end
+    assert(timing)
+    for _, phase in ipairs({"class", "projection", "skills", "watch", "tribe_override", "request",
+        "claim_notify", "tribe_restore", "tree"}) do
+        assert(timing:find(phase .. "=", 1, true))
+    end
+
+    local already = f:issue("summon", {id = "raven"})
+    f:tick(501)
+    expect(false, "already_active", already())
+    assert(#f.requests == 1 and #f.scans == 0)
+    local stance = f:issue("set_stance", {id = "raven", stance = "assist"})
+    f:tick(502)
+    expect(true, "ok", stance())
+    assert(f.writes[2].stance.raven == "assist" and installs[#installs].stance == "assist")
+    local recall = f:issue("recall", {id = "raven"})
+    f:tick(503)
+    expect(true, "ok", recall())
+    assert(#f.teleports == 1 and f.teleports[1].actor == spawned)
+    local cooldown = f:issue("recall", {id = "raven"})
+    f:tick(504)
+    expect(false, "cooldown", cooldown())
+    assert(#f.teleports == 1)
+    local removal = f:issue("dismiss", {id = "raven"})
+    f:tick(505)
+    expect(true, "ok", removal())
+    assert(#f.deaths == 1 and f.deaths[1].actor == spawned and f.deaths[1].stopped == "SC dismiss")
+    assert(not f.writes[3].active.raven and f.writes[3].stance.raven == "assist")
+    assert(#f.manager:status() == 0)
+end
+
+do
+    local f = fixture()
+    expect(false, "not_playable", f.manager:command("summon", {id = "raven"}))
+    f.dlc = false
+    f:tick(0)
+    expect(false, "invalid_args", f.manager:command("summon", json.array()))
+    expect(false, "invalid_id", f.manager:command("summon", {id = "unknown"}))
+    expect(false, "invalid_stance", f.manager:command("set_stance", {id = "raven", stance = "unknown"}))
+    local scarlet = f:issue("summon", {id = "scarlet"})
+    f:tick(1)
+    expect(false, "dlc_unavailable", scarlet())
+    local features = f.manager:features()
+    assert(features.companions[3].id == "scarlet" and features.companions[3].state == "unavailable")
+    f.grounded = false
+    local ground = f:issue("summon", {id = "raven"})
+    f:tick(2)
+    expect(false, "not_grounded", ground())
+    f.grounded, f.nav = true, false
+    local nav = f:issue("summon", {id = "raven"})
+    f:tick(3)
+    expect(false, "no_ground", nav())
+    assert(#f.projections == 7 and #f.scans == 0 and #f.requests == 0, "three slots and four close points tried")
+    local absent = f:issue("dismiss", {id = "raven"})
+    f:tick(4)
+    expect(false, "not_active", absent())
+end
+
+do
+    local f = fixture()
+    f.request = function() end
+    f:tick(0)
+    local receipt = f:issue("summon", {id = "tachy"})
+    f:tick(0)
+    f:tick(400)
+    f:tick(1499)
+    assert(#f.scans == 0 and not f:rowIsRestored("tachy"))
+    f:tick(1500)
+    assert(#f.scans == 1 and f.scans[1].time == 1500 and receipt() == nil)
+    f:tick(2000)
+    expect(false, "spawn_timeout", receipt())
+    assert(#f.scans == 1 and f:rowIsRestored("tachy") and #f.writes == 0)
+    f:tick(5000)
+    assert(#f.requests == 1 and #f.scans == 1, "an uncertain request was replayed")
+end
+
+do
+    local f = fixture()
+    local actor = f:add("scarlet", {X = 0, Y = -100000, Z = 0})
+    actor.Tags[1] = fname("StellarCompanions:previous-summon")
+    local plot = f:add("scarlet", {X = 0, Y = 0, Z = 0}, {tribe = "Monster"})
+    f.request = function(_, point)
+        actor.pos = copy(point, 20)
+        plot.pos = copy(point)
+    end
+    f:tick(0)
+    local receipt = f:issue("summon", {id = "scarlet"})
+    f:tick(0)
+    f:tick(400)
+    f:tick(1499)
+    assert(#f.scans == 0 and receipt() == nil)
+    f:tick(1500)
+    expect(true, "ok", receipt())
+    assert(#f.scans == 1 and installs[#installs].actor == actor and f:rowIsRestored("scarlet"))
+    assert(#plot.Tags == 0)
+end
+
+do
+    local f = fixture()
+    local first = f:add("tachy", {X = 0, Y = 0, Z = 0})
+    local second = f:add("tachy", {X = 0, Y = 0, Z = 0})
+    f.request = function(_, point)
+        first.pos, second.pos = copy(point), copy(point, 30)
+    end
+    f:tick(0)
+    local receipt = f:issue("summon", {id = "tachy"})
+    f:tick(0)
+    f:tick(1500)
+    f:tick(2000)
+    expect(false, "spawn_timeout", receipt())
+    assert(#f.scans == 1 and #first.Tags == 0 and #second.Tags == 0 and #f.deaths == 0)
+end
+
+for _, case in ipairs({
+    {options = {treeError = "bad graph"}, detail = "bad graph"},
+    {options = {tribe = "Monster"}, detail = "spawn_tribe_mismatch"},
+    {options = {dropTag = true}},
+}) do
+    local f = fixture()
+    f:tick(0)
+    f.request = function(id, point) f:add(id, point, case.options) end
+    local failed = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    local data = expect(false, "tree_failed", failed())
+    assert(data.cleanup and (not case.detail or data.detail == case.detail))
+    assert(f:rowIsRestored("raven") and #f.deaths == 1 and #f.writes == 0)
+    assert(#f.manager:status() == 0)
+end
+
+do
+    local f = fixture()
+    f:tick(0)
+    f.request = function() return false end
+    local failed = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    expect(false, "spawn_failed", failed())
+    assert(f:rowIsRestored("raven") and #f.requests == 1)
+    f.rows.M_Raven.ID = 42
+    local tribe = f:issue("summon", {id = "raven"})
+    f:tick(1)
+    expect(false, "tribe_failed", tribe())
+    assert(f:rowIsRestored("raven") and #f.requests == 1)
+end
+
+do
+    local f = fixture()
+    local options, actor = {rejectDestroy = true, treeError = "bad graph"}
+    f:tick(0)
+    f.request = function(id, point) actor = f:add(id, point, options) end
+    local failed = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    assert(not expect(false, "tree_failed", failed()).cleanup)
+    assert(actor.bHidden and actor.collision == false and f:rowIsRestored("raven"))
+    local blocked = f:issue("summon", {id = "raven"})
+    f:tick(800)
+    expect(false, "busy", blocked())
+    assert(#f.requests == 1 and #f.deaths == 0)
+    f:tick(2399)
+    options.rejectDestroy = false
+    f:tick(2400)
+    assert(#f.deaths == 1 and #f.requests == 1)
+end
+
+do
+    local f = fixture()
+    f:tick(0)
+    local paused = f:issue("summon", {id = "tachy"})
+    f:tick(0)
+    f:tick(400, "paused")
+    f:tick(1500, "paused")
+    assert(paused() == nil and #f.scans == 0 and #f.deaths == 0)
+    f:tick(2000, "paused")
+    expect(false, "spawn_timeout", paused())
+    assert(#f.scans == 0 and f:rowIsRestored("tachy"))
+    f:tick(3000, "paused")
+    f:tick(3100)
+    assert(#f.scans == 0 and #f.deaths == 1 and #f.requests == 1 and #f.writes == 0)
+end
+
+do
+    local f = fixture()
+    f:tick(0)
+    local cancelled = f:issue("summon", {id = "tachy"})
+    f:tick(0)
+    f.ctx = {pawn = f.ctx.pawn, controller = f.ctx.controller, worldKey = "200"}
+    f:tick(100)
+    expect(false, "world_changed", cancelled())
+    assert(f:rowIsRestored("tachy") and #f.requests == 1 and #f.scans == 0)
+    assert(#f.writes == 0 and #f.manager:status() == 0)
+end
+
+do
+    local f = fixture()
+    f.env.noApprovedSkills = true
+    local options = {rejectDestroy = true, badReadback = true}
+    f.request = function(id, point) f:add(id, point, options) end
+    f:tick(0)
+    local summon = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    assert(expect(true, "passive_only", summon()).stance == "passive")
+    local stance = f:issue("set_stance", {id = "raven", stance = "assist"})
+    f:tick(401)
+    expect(false, "passive_only", stance())
+    local recall = f:issue("recall", {id = "raven"})
+    f:tick(402)
+    expect(false, "teleport_failed", recall())
+    local cooldown = f:issue("recall", {id = "raven"})
+    f:tick(403)
+    expect(false, "cooldown", cooldown())
+    local dismiss = f:issue("dismiss", {id = "raven"})
+    f:tick(404)
+    expect(false, "dismiss_failed", dismiss())
+    assert(f.writes[#f.writes].active.raven)
+end
+
+local function runBatch(f, name)
+    local batch = f:issue(name, {})
+    for now = f.ms, f.ms + 2500, 25 do
+        f:tick(now)
+        if batch() ~= nil then return expect(true, "ok", batch()) end
+    end
+    error("batch did not finish: " .. name)
+end
+
+local function assertSpacing(steps, minimum)
+    assert(#steps == #roster.order)
+    for i, id in ipairs(roster.order) do
+        assert(steps[i].id == id)
+        if i > 1 then assert(steps[i].time - steps[i - 1].time >= minimum) end
+    end
+end
+
+do
+    local f = fixture()
+    f:tick(0)
+    assert(#runBatch(f, "summon_all").results == 3)
+    assertSpacing(f.requests, 700)
+    for _, id in ipairs(roster.order) do assert(f:rowIsRestored(id) and f.writes[#f.writes].active[id]) end
+    assert(#runBatch(f, "recall_all").results == 3)
+    assertSpacing(f.teleports, 300)
+    assert(#runBatch(f, "dismiss_all").results == 3)
+    assertSpacing(f.deaths, 300)
+    assert(next(f.writes[#f.writes].active) == nil)
+end
+
+do
+    local f = fixture()
+    f.manager:configure(Config.parse('{"default_stance":"passive","companions":{"tachy":{"form":"infected"}}}'))
+    f:tick(0)
+    expect(false, "invalid_form", f.manager:command("summon", {id = "tachy", form = "beast"}))
+    local receipt = f:issue("summon", {id = "tachy"})
+    f:tick(0)
+    assert(f.requests[1].form == "infected" and not f:rowIsRestored("tachy", "infected"))
+    f:tick(400)
+    assert(expect(true, "passive_only", receipt()).expectedActorType == 3)
+    assert(f:rowIsRestored("tachy", "infected") and #installs[#installs].skills == 0)
+    local status = f.manager:status()[1]
+    assert(status.form == "infected" and #status.forms == 2 and status.forms[2].experimental)
+    local blocked = f:issue("summon", {id = "tachy", form = "human"})
+    f:tick(401)
+    expect(false, "already_active", blocked())
+    local remove = f:issue("dismiss", {id = "tachy"})
+    f:tick(402)
+    expect(true, "ok", remove())
+    local explicit = f:issue("summon", {id = "tachy", form = "human"})
+    f:tick(403)
+    f:tick(900)
+    assert(expect(true, "ok", explicit()).form == "human")
+    assert(f.writes[#f.writes].form.tachy == "human" and #f.requests == 2)
+end
+
+do
+    local f = fixture()
+    f.manager:configure(Config.parse([[{"default_stance":"passive","tribe_mode":"attackable","boss_speed_override":true,
+        "companions":{"tachy":{"scaling":{"daily":{"damage":140,"taken":80}}},
+                      "raven":{"survival":{"regen":false}}}}]]))
+    f:tick(0)
+    local tachy = f:issue("summon", {id = "tachy"})
+    f:tick(0)
+    local tachyRow = f.rows.N_TachyNPC
+    assert(tachyRow.MaxHP == 1250 and tachyRow.HPRegenPerSecond == 25 and tachyRow.PhysicAttackPower == 210)
+    f:tick(400)
+    assert(expect(true, "ok", tachy()).tribeMode == "npc" and f:rowIsRestored("tachy"))
+    local features = f.manager:features()
+    assert(features.tribe_mode == "npc" and features.tribe_relations_active == nil)
+    assert(features.survival.revive and features.survival.revive_delay
+        and features.survival.regen and features.survival.regen_rate
+        and features.scaling.daily and not features.scaling.boss)
+    local raven = f:issue("summon", {id = "raven"})
+    f:tick(401)
+    assert(f.rows.M_Raven.HPRegenPerSecond == 5, "regen off keeps the row's own regen")
+    f:tick(900)
+    expect(true, "ok", raven())
+    local actor = f.manager.entries.raven.actor
+    assert(actor.CharacterMovement.MaxRunSpeedOverride == 560)
+    assert(f.stance.M_Raven.RunSpeed == 150 and f.stance.M_Raven.JoggingRunSpeed == 175
+        and f.stance.M_Raven.WalkSpeed == 90)
+    local first = f:issue("dismiss", {id = "tachy"})
+    f:tick(901)
+    expect(true, "ok", first())
+    expect(true, "ok", f.manager:command("prepare_unload", {}))
+    assert(actor.CharacterMovement.MaxRunSpeedOverride == 150)
+    assert(f.manager:features().preparedForUnload and #f.manager:status() == 0)
+    expect(false, "suspended", f.manager:command("summon", {id = "raven"}))
+    f:tick(4000)
+    assert(#f.requests == 2)
+end
+
+do
+    local f = fixture()
+    f.manager:configure(Config.parse('{"default_stance":"passive","tribe_mode":"attackable","boss_speed_override":true}'))
+    f:tick(0)
+    local first = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    expect(true, "ok", first())
+    local actor = f.manager.entries.raven.actor
+    local handoff = f.manager:handoff()
+    assert(handoff.actors.raven.tribeMode == "npc" and handoff.actors.raven.form == "human")
+    assert(actor.CharacterMovement.MaxRunSpeedOverride == 150)
+end
+
+do
+    local f = fixture()
+    f.manager:configure(Config.parse('{"default_stance":"passive","tribe_mode":"attackable","boss_speed_override":true}'))
+    f:tick(0)
+    local first = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    expect(true, "ok", first())
+    local actor = f.manager.entries.raven.actor
+    f.manager:configure(Config.parse(
+        '{"default_stance":"passive","tribe_mode":"drone","boss_speed_override":true,"boss_speed":620}'))
+    f:tick(750)
+    assert(actor.CharacterMovement.MaxRunSpeedOverride == 560)
+    local features, status = f.manager:features(), f.manager:status()[1]
+    assert(features.tribe_mode == "drone" and status.tribe_mode == "npc"
+        and features.boss_speed_override == nil)
+    f.ctx.worldKey = "200"
+    f:tick(800)
+    assert(actor.CharacterMovement.MaxRunSpeedOverride == 150)
+end
+
+do
+    local f = fixture()
+    f:tick(0)
+    local summon = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    expect(true, "ok", summon())
+    local actor = f.manager.entries.raven.actor
+    local movement = actor.CharacterMovement
+    movement.destroyed = true
+    local dismiss = f:issue("dismiss", {id = "raven"})
+    f:tick(500)
+    expect(false, "speed_failed", dismiss())
+    assert(actor:IsValid() and f.manager.entries.raven.actor == actor)
+    movement.destroyed = false
+    dismiss = f:issue("dismiss", {id = "raven"})
+    f:tick(600)
+    expect(true, "ok", dismiss())
+    assert(not actor:IsValid() and movement.MaxRunSpeedOverride == 150)
+end
+
+do
+    local f = fixture()
+    f:tick(0)
+    local summon = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    expect(true, "ok", summon())
+    local actor = f.manager.entries.raven.actor
+    local movement = actor.CharacterMovement
+    movement.destroyed = true
+    expect(false, "dismiss_failed", f.manager:command("prepare_unload", {}))
+    f:tick(3000)
+    assert(actor:IsValid() and f.manager:features().speed_restore_pending)
+    movement.destroyed = false
+    f:tick(5000)
+    assert(actor:IsValid() and movement.MaxRunSpeedOverride == 150)
+    f:tick(7000)
+    assert(not actor:IsValid())
+    expect(true, "ok", f.manager:command("prepare_unload", {}))
+end
+
+do
+    local f = fixture()
+    f.manager:configure(Config.parse('{"tribe_mode":"drone"}'))
+    f:tick(0)
+    for _, row in ipairs({"M_Unlisted", "N_Dummy", "M_Raven", "n_adam", 30140}) do
+        expect(false, "invalid_row", f.manager:command("summon_guest", {row = row}))
+    end
+    expect(false, "invalid_args", f.manager:command("summon_guest", {row = "N_Adam", id = "tachy"}))
+    expect(false, "invalid_args", f.manager:command("dismiss_guest", {row = "N_Adam"}))
+    assert(#f.requests == 0)
+
+    local older, selected, outside, invalid
+    local options = {}
+    f.request = function(_, point)
+        older = f:add("M_Mann", point)
+        selected = f:add("M_Mann", copy(point, 300), options)
+        outside = f:add("M_Mann", copy(point, 501))
+        invalid = f:add("M_Mann", point)
+        invalid.destroyed = true
+    end
+    local summon = f:issue("summon_guest", {row = "M_Mann"})
+    f:tick(0)
+    local squad, _, guest = f.manager:status()
+    assert(#squad == 0 and guest.row == "M_Mann" and guest.state == "spawning")
+    local request = f.requests[1]
+    assert(request.characterId == 59010 and f.notifications[guestClass])
+    assert(math.abs(request.point.X - (1000 + 400 * math.cos(math.rad(140)))) < 0.001)
+    assert(math.abs(request.point.Y - (2000 + 400 * math.sin(math.rad(140)))) < 0.001)
+    assert(f.rows.M_Mann.Tribe:ToString() == "Drone" and f.rows.M_Mann.ActorType == 3)
+    assert(f.rows.M_Mann.MaxHP == 1000 and f.rows.M_Mann.HPRegenPerSecond == 5)
+    f:tick(400)
+    assert(expect(true, "ok", summon()).row == "M_Mann")
+    assert(f:rowIsRestored("M_Mann") and #f.scans == 0 and #f.writes == 0 and not f.manager.active.guest)
+    local installed = installs[#installs]
+    assert(installed.actor == selected and installed.stance == "passive" and #installed.skills == 0)
+    assert(#older.Tags == 0 and #outside.Tags == 0 and #invalid.Tags == 0)
+    assert(selected.CharacterMovement.MaxRunSpeedOverride == 150)
+
+    local moves, moveStatus = 0, 0
+    local controller = valid{
+        GetMoveStatus = function() return moveStatus end,
+        MoveToActor = function(_, goal, radius)
+            assert(goal == f.ctx.pawn and radius == 400)
+            moves, moveStatus = moves + 1, 3
+            return 2
+        end,
+        StopMovement = function() moveStatus = 0 end,
+    }
+    selected.GetController = function() return controller end
+    selected.IsRunningSkill = function() error("guest skills must not be queried") end
+    f.ctx.pawn.IsBattle = function() return true end
+    selected.pos = {X = 1600, Y = 2000, Z = 40}
+    f:tick(650)
+    squad, _, guest = f.manager:status()
+    assert(#squad == 0 and guest.distance == 600 and guest.state == "following" and moves == 1)
+    selected.pos.X = 2500
+    f:tick(1000)
+    f:tick(5000)
+    assert(moves == 1 and #f.teleports == 1 and f.teleports[1].actor == selected)
+    selected.pos.X = 5000
+    f:tick(5250)
+    assert(#f.teleports == 2 and f.teleports[2].actor == selected)
+    assert(selected.CharacterMovement.MaxRunSpeedOverride == 150)
+
+    options.rejectDestroy = true
+    local replacement = f:issue("summon_guest", {row = "N_Adam"})
+    f:tick(5251)
+    expect(false, "dismiss_failed", replacement())
+    assert(#f.requests == 1 and f.manager.entries.guest.actor == selected and selected:IsValid())
+    options.rejectDestroy = false
+    local adam
+    f.request = function(_, point)
+        assert(not selected:IsValid(), "dismiss the old guest before requesting another")
+        adam = f:add("N_Adam", point)
+    end
+    replacement = f:issue("summon_guest", {row = "N_Adam"})
+    f:tick(5252)
+    f:tick(5653)
+    assert(expect(true, "ok", replacement()).row == "N_Adam" and f:rowIsRestored("N_Adam"))
+    assert(f.manager.entries.guest.actor == adam)
+    local dismiss = f:issue("dismiss_guest", {})
+    f:tick(5654)
+    expect(true, "ok", dismiss())
+    squad, _, guest = f.manager:status()
+    assert(#squad == 0 and guest == nil and not adam:IsValid() and #f.writes == 0)
+end
+
+do
+    local f = fixture()
+    f:tick(0)
+    local unobserved
+    f.request = function(_, point)
+        unobserved = f:add("N_Adam", point, {suppressNotification = true})
+    end
+    local summon = f:issue("summon_guest", {row = "N_Adam"})
+    f:tick(0)
+    f:tick(1700)
+    f:tick(2001)
+    assert(summon() == nil, "guests wait longer than the fixed companions")
+    f:tick(8001)
+    expect(false, "spawn_timeout", summon())
+    assert(#f.scans == 0 and #unobserved.Tags == 0 and f:rowIsRestored("N_Adam"))
+    assert(not f.manager.entries.guest and not f.manager.active.guest)
+
+    local otherFaction
+    f.request = function(_, point)
+        otherFaction = f:add("N_Adam", point, {tribe = "TribeNoCheck"})
+    end
+    summon = f:issue("summon_guest", {row = "N_Adam"})
+    f:tick(8002)
+    f:tick(8403)
+    assert(summon() == nil, "a candidate without our tribe is skipped while waiting")
+    f:tick(16500)
+    expect(false, "spawn_timeout", summon())
+    assert(otherFaction:IsValid() and #otherFaction.Tags == 0 and f:rowIsRestored("N_Adam"))
+
+    f.request = nil
+    summon = f:issue("summon_guest", {row = "N_Adam"})
+    f:tick(16501)
+    f:tick(16902)
+    expect(true, "ok", summon())
+    local guest = f.manager.entries.guest.actor
+    f.ctx.worldKey = "200"
+    f:tick(16903)
+    f:tick(19100)
+    assert(not guest:IsValid() and not f.manager.entries.guest and not f.manager.active.guest)
+    assert(#f.requests == 3 and #f.scans == 0 and #f.writes == 0)
+end
+
+do
+    local f = fixture()
+    f:tick(0)
+    local summon = f:issue("summon_guest", {row = "N_Adam"})
+    f:tick(0)
+    f:tick(400)
+    expect(true, "ok", summon())
+    local callback = f.notifications[guestClass]
+    local actor = f.manager.entries.guest.actor
+    f.options.handoff = f.manager:handoff()
+    assert(actor:IsValid(), "reload teardown must run in the pump")
+    f.options.session = "after-reload"
+    f.manager = Companions.new(f.options)
+    f:tick(500)
+    assert(not actor:IsValid() and not f.manager.entries.guest)
+
+    summon = f:issue("summon_guest", {row = "N_Adam"})
+    f:tick(501)
+    f:tick(902)
+    expect(true, "ok", summon())
+    assert(f.notifications[guestClass] == callback and #f.requests == 2 and #f.scans == 0)
+end
+
+do
+    local f = fixture()
+    local path = "/Game/GameDesign/Combat/BehaviorTree/Monster/M_Mann_AI"
+    local objectPath = path .. ".M_Mann_AI"
+    local asset = valid{}
+    f.rows.M_Mann.BehaviorTreeRes = fname(path)
+    f.treeAssets[objectPath] = asset
+    local battleHook, dropped
+    f.ctx.pawn.GetAddress = function() return 11 end
+    f.env.RegisterHook = function(hookPath, callback)
+        assert(hookPath == "/Script/SB.SBCharacter:Event_ChangeBattleState")
+        battleHook = callback
+        return 1, 2
+    end
+    f.options.loop.trackHook = function(_, hookPath, pre, post)
+        assert(type(hookPath) == "string" and pre == 1 and post == 2)
+        return "tracked"
+    end
+    f.options.loop.dropHook = function(_, handle)
+        assert(handle == "tracked")
+        dropped = true
+        return true
+    end
+    local function battle(value)
+        battleHook({get = function() return f.ctx.pawn end}, {get = function() return value end})
+    end
+    f:tick(0)
+    for _, args in ipairs({{}, {fight = "true"}, {fight = 1}, {fight = json.null}, {fight = true, row = "M_Mann"}}) do
+        expect(false, "invalid_args", f.manager:command("set_guest_combat", args))
+    end
+    local toggle = f:issue("set_guest_combat", {fight = true})
+    f:tick(1)
+    expect(false, "not_active", toggle())
+
+    local summon = f:issue("summon_guest", {row = "M_Mann"})
+    f:tick(2)
+    f:tick(420)
+    expect(true, "ok", summon())
+    local _, events, status = f.manager:status()
+    local guest = f.manager.entries.guest
+    assert(#events == 0 and status.canFight and status.fight and status.combatReason == nil)
+    assert(guest.installed == "passive" and f.treeLookups[1] == objectPath and #f.treeLookups == 1)
+
+    assert(battleHook and not dropped)
+    battle(true)
+    f:tick(700)
+    assert(guest.installed == "native" and installs[#installs].asset == asset)
+    local started = #installs
+    f:tick(900)
+    assert(#installs == started)
+
+    guest.actor.IsRunningSkill = function() return true end
+    guest.actor.pos = {X = 2700, Y = 2000, Z = 40}
+    f:tick(3600)
+    assert(guest.follow:isRegrouping() and guest.installed == "passive")
+    toggle = f:issue("set_guest_combat", {fight = false})
+    f:tick(3601)
+    assert(expect(true, "ok", toggle()).fight == false and dropped)
+    toggle = f:issue("set_guest_combat", {fight = true})
+    f:tick(3602)
+    assert(expect(true, "ok", toggle()).fight and guest.installed == "passive")
+    f.ctx.pawn.IsBattle = function() return true end
+    guest.actor.pos.X = 1450
+    f:tick(3900)
+    assert(guest.follow:isRegrouping() and guest.installed == "passive")
+    f:tick(9601)
+    assert(not guest.follow:isRegrouping() and guest.installed == "native")
+
+    toggle = f:issue("set_guest_combat", {fight = false})
+    f:tick(9602)
+    assert(expect(true, "ok", toggle()).fight == false and guest.installed == "passive")
+    _, events, status = f.manager:status()
+    assert(events == nil and status.canFight and not status.fight)
+    toggle = f:issue("set_guest_combat", {fight = true})
+    f:tick(9603)
+    expect(true, "ok", toggle())
+    assert(guest.installed == "passive")
+    f:tick(9852)
+    assert(guest.installed == "native")
+    guest.actor.pos.X = 5000
+    f.nav = false
+    f:tick(10103)
+    assert(guest.installed == "passive" and #f.teleports == 0)
+    toggle = f:issue("set_guest_combat", {fight = false})
+    f:tick(10104)
+    expect(true, "ok", toggle())
+    toggle = f:issue("set_guest_combat", {fight = true})
+    f:tick(10105)
+    expect(true, "ok", toggle())
+    f:tick(10354)
+    assert(guest.installed == "passive" and #f.teleports == 0)
+    f.nav = true
+    f:tick(11105)
+    assert(guest.installed == "passive" and #f.teleports == 1)
+    f:tick(11356)
+    assert(guest.installed == "native")
+    local stopped
+    guest.actor.BrainComponent.StopLogic = function(_, reason) stopped = reason end
+    guest.actor.treeError = "passive rejected"
+    f.ctx.pawn.IsBattle = function() return false end
+    f:tick(11607)
+    assert(guest.installed == nil and stopped == "SC passive tree failed")
+    guest.actor.treeError = nil
+    f:tick(13608)
+    assert(guest.installed == "passive" and #f.treeLookups == 1 and #f.writes == 0)
+end
+
+do
+    local path = "/Game/GameDesign/Combat/BehaviorTree/Monster/M_Mann_AI"
+    for _, scenario in ipairs({"npc", "missing", "invalid", "run_failure"}) do
+        local f = fixture()
+        local isNpc = scenario == "npc"
+        local row = isNpc and "N_Adam" or "M_Mann"
+        f.rows.M_Mann.BehaviorTreeRes = path
+        if scenario == "invalid" or scenario == "run_failure" then
+            f.treeAssets[path .. ".M_Mann_AI"] = valid{destroyed = scenario == "invalid"}
+        end
+        f.request = function(_, point)
+            local actor = f:add(row, point)
+            if scenario == "run_failure" then actor.nativeTreeError = "native rejected" end
+        end
+        f.ctx.pawn.IsBattle = function() return true end
+        f:tick(0)
+        local summon = f:issue("summon_guest", {row = row})
+        f:tick(0)
+        f:tick(400)
+        expect(true, "ok", summon())
+        local _, _, status = f.manager:status()
+        assert(not status.canFight and not status.fight)
+        assert(status.combatReason == (isNpc and "no_monster_tree" or "tree_unavailable"))
+        assert(f.manager.entries.guest.installed == "passive")
+        local toggle = f:issue("set_guest_combat", {fight = true})
+        f:tick(650)
+        expect(false, "guest_follow_only", toggle())
+        assert(f.manager.entries.guest.installed == "passive" and #f.treeLookups == (isNpc and 0 or 1))
+    end
+end
+
+local function logged(f, pattern)
+    local count, signatures = 0, {}
+    for _, line in ipairs(f.logs) do
+        if line.message:find(pattern) then
+            count = count + 1
+            signatures[count] = line.signature or false
+        end
+    end
+    return count, signatures
+end
+
+do
+    -- A companion created after its summon timed out is retired; the watch does not block commands.
+    local f = fixture()
+    local point
+    f.request = function(_, requested) point = requested end
+    f:tick(0)
+    local receipt = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(2000)
+    expect(false, "spawn_timeout", receipt())
+    assert(f:rowIsRestored("raven") and #f.deaths == 0 and #f.manager.lateSpawns == 1)
+    f.request = nil
+    local tachy = f:issue("summon", {id = "tachy"})
+    f:tick(2100)
+    f:tick(2600)
+    expect(true, "ok", tachy())
+    local late = f:add("raven", point)
+    f:tick(3000)
+    assert(not late:IsValid() and #f.deaths == 1 and f.deaths[1].stopped == "SC late arrival")
+    assert(#late.Tags == 0 and not f.manager.entries.raven and #f.manager.lateSpawns == 0)
+    assert(logged(f, "^raven arrived after its summon timed out; removed$") == 1)
+    assert(f.manager.entries.tachy.actor:IsValid() and #f.requests == 2)
+    local again = f:add("raven", point)
+    f:tick(3100)
+    assert(again:IsValid() and #f.deaths == 1, "one arrival is retired per timed-out summon")
+end
+
+do
+    -- The watch ends after ten seconds or on a map change, and unload waits for it.
+    local f = fixture()
+    local point
+    f.request = function(_, requested) point = requested end
+    f:tick(0)
+    local first = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(2000)
+    expect(false, "spawn_timeout", first())
+    expect(false, "busy", f.manager:command("prepare_unload", {}))
+    f:tick(11999)
+    assert(#f.manager.lateSpawns == 1)
+    f:tick(12000)
+    assert(#f.manager.lateSpawns == 0)
+    local late = f:add("raven", point)
+    f:tick(12100)
+    assert(late:IsValid() and #f.deaths == 0, "an arrival after the window is left to the game")
+
+    local second = f:issue("summon", {id = "raven"})
+    f:tick(12101)
+    f:tick(14101)
+    expect(false, "spawn_timeout", second())
+    assert(#f.manager.lateSpawns == 1)
+    f.ctx = {pawn = f.ctx.pawn, controller = f.ctx.controller, worldKey = "200"}
+    f:tick(14200)
+    assert(#f.manager.lateSpawns == 0, "a map change ends the watch")
+    expect(true, "ok", f.manager:command("prepare_unload", {}))
+end
+
+do
+    -- A newer summon of the same form owns later creation notices; the older watch leaves it alone.
+    local f = fixture()
+    f.request = function() end
+    f:tick(0)
+    local first = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(2000)
+    expect(false, "spawn_timeout", first())
+    f.request = nil
+    local second = f:issue("summon", {id = "raven"})
+    f:tick(2100)
+    f:tick(2600)
+    expect(true, "ok", second())
+    local companion = f.manager.entries.raven.actor
+    f:tick(3000)
+    f:tick(12100)
+    assert(companion:IsValid() and f.manager.entries.raven.actor == companion and #f.deaths == 0)
+    assert(#f.manager.lateSpawns == 0)
+end
+
+do
+    -- A save that cannot complete delays a receipt by at most two seconds.
+    local f = fixture()
+    f:tick(0)
+    f.blockWrite = true
+    local receipt = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    assert(receipt() == nil and f.manager.dirty)
+    f:tick(2390)
+    assert(receipt() == nil)
+    f:tick(2401)
+    expect(true, "ok", receipt())
+    assert(#f.writes == 0 and f.manager.dirty)
+    local recall = f:issue("recall", {id = "raven"})
+    f:tick(2402)
+    assert(recall() == nil, "later commands still run while the save is pending")
+    f.blockWrite = false
+    f:tick(2500)
+    expect(true, "ok", recall())
+    assert(#f.writes == 1 and f.writes[1].active.raven and not f.manager.dirty)
+end
+
+do
+    -- Every tree install is timed; installs at the pump budget are always logged.
+    local f = fixture()
+    f:tick(0)
+    local summon = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    expect(true, "ok", summon())
+    assert(logged(f, "^raven tree installed %(passive, 0%.00 ms%)$") == 1)
+    local actor = f.manager.entries.raven.actor
+    for _, stance in ipairs({"assist", "assist"}) do
+        local ack = f:issue("set_stance", {id = "raven", stance = stance})
+        f:tick(f.ms + 1)
+        expect(true, "ok", ack())
+    end
+    local count, signatures = logged(f, "^raven tree installed %(assist, 0%.00 ms%)$")
+    assert(count == 2 and signatures[1] == "installed:assist" and signatures[2] == signatures[1],
+        "fast repeats of one mode share a log signature")
+    actor.onInstall = function() f.ms = f.ms + 5 end
+    for _ = 1, 2 do
+        local ack = f:issue("set_stance", {id = "raven", stance = "passive"})
+        f:tick(f.ms + 1)
+        expect(true, "ok", ack())
+    end
+    count, signatures = logged(f, "^raven tree installed %(passive, 5%.00 ms%)$")
+    assert(count == 2 and signatures[1] == false and signatures[2] == false,
+        "slow installs bypass the shared signature")
+    actor.onInstall, actor.treeError = nil, "bad graph"
+    local failed = f:issue("set_stance", {id = "raven", stance = "assist"})
+    f:tick(f.ms + 1)
+    expect(false, "tree_failed", failed())
+    assert(logged(f, "^raven tree failed %(assist, 0%.00 ms%): bad graph$") == 1)
+end
+
+print("companion commands ok")
