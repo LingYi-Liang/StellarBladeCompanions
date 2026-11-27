@@ -1,5 +1,38 @@
 // Cumulative preview bulletins for local x.y.z-beta-N builds before promotion to stable.
 window.SCPreviewNotes = {
+  "2.3.4": {
+    base: "2.3.3",
+    title: {
+      zh: "红莲斗笠精准摘除、全链路防卡顿与版本回退稳定性升级",
+      en: "Accurate Scarlet hat hiding, end-to-end hitch elimination, and reliable version rollback"
+    },
+    added: [],
+    adjustments: [
+      [
+        {
+          since: 2,
+          zh: "大幅降低游戏换图、首次召唤同伴及多人随行时的瞬时开销，桌面助手改为后台检测进程与缓存列表，操作界面全程零卡顿；图鉴单批加载数量提升至 36 张。",
+          en: "Eliminated map-transition, first-summon, and multi-companion frame hitches in game, moved assistant process/archive polling off the UI thread, and expanded Codex batch rendering to 36 cards."
+        }
+      ]
+    ],
+    fixes: [
+      [
+        {
+          since: 1,
+          zh: "修正红莲斗笠材质槽映射（改用斗笠专属槽位与帽檐毛领槽位），精准隐藏斗笠本体并完整保留外衣、袖口与靴子；热重载时自动恢复此前被隐藏的外衣部分。",
+          en: "Fixed Scarlet's hat material slot mapping so only her bamboo hat and fur trim are hidden while keeping her coat, sleeves, and boots intact, automatically restoring any previously hidden coat sections on reload."
+        }
+      ],
+      [
+        {
+          since: 2,
+          zh: "修复中距离索敌导致同伴战斗模式反复切换与频繁传送的问题；修复极端情况下槽位持续忙碌、刷新外观失败丢失入队状态及版本回退后被自动覆盖的问题。",
+          en: "Fixed mid-range enemy locks causing repeated combat mode switching and warps, bounded cleanup/speed retries so slots never stay busy, preserved squad membership if appearance refresh fails, and prevented auto-sync from overwriting intentional rollbacks."
+        }
+      ]
+    ]
+  },
   "2.3.3": {
     base: "2.3.2",
     title: {

@@ -78,8 +78,10 @@ local function summarize(stream, now, seconds)
     local cutoff = now - seconds
     local oldestSlot = math.floor(cutoff * BUCKETS_PER_SECOND)
     local newestSlot = math.floor(now * BUCKETS_PER_SECOND)
-    for _, bucket in pairs(stream.buckets) do
-        if bucket.slot >= oldestSlot and bucket.slot <= newestSlot and bucket.lastAt >= cutoff then
+    local firstSlot = math.max(oldestSlot, newestSlot - BUCKET_CAP + 1)
+    for slot = firstSlot, newestSlot do
+        local bucket = stream.buckets[slot % BUCKET_CAP + 1]
+        if bucket and bucket.slot == slot and bucket.lastAt >= cutoff then
             count = count + bucket.count
             sum = sum + bucket.sum
             maximum = math.max(maximum, bucket.max)

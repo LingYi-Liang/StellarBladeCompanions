@@ -332,6 +332,33 @@ do
     assert(not compActor.bIgnoreCharacterCollision and not compActor.bDisableLocationFromOverlapCollision and not compActor.bDisableMoveCollisionOverlap)
     assert(not ignored[1].on and not ignored[2].on and not ignored[3].on and chanResp[1] == 2 and chanResp[2] == 2)
 
+    -- Releasing pass-through after the old EVE pawn is already invalid still restores the companion's own flags/channels.
+    local deadEveState = {}
+    assert(Actor.passThrough(compActor, eveActor, true, deadEveState))
+    assert(compActor.bIgnoreCharacterCollision and chanResp[1] == 0 and chanResp[2] == 0)
+    eveRoot.invalid = true
+    assert(Actor.passThrough(compActor, eveActor, false, deadEveState))
+    assert(not compActor.bIgnoreCharacterCollision and not compActor.bDisableLocationFromOverlapCollision
+        and not compActor.bDisableMoveCollisionOverlap and chanResp[1] == 2 and chanResp[2] == 2)
+
+    -- Unloaded Blueprint class paths fall back to /Script/SB.SBCharacter without caching a dead watcher,
+    -- and close-range known pooled actors are retained in the buffer.
+    local watchHooks = {}
+    local unloadedEnv = {
+        StaticFindObject = function() return nil end,
+        NotifyOnNewObject = function(path, fn) watchHooks[path] = fn end,
+    }
+    local unloadedWatcher = Actor.new(unloadedEnv)
+    local unloadedDef = {classPath = "/Game/Unloaded/CH_Unloaded.CH_Unloaded_C"}
+    local fallbackBuf = assert(unloadedWatcher:watchSpawn(unloadedDef, {X = 0, Y = 0, Z = 0}))
+    assert(not watchHooks[unloadedDef.classPath] and watchHooks["/Script/SB.SBCharacter"])
+    local closePooled = object({GetAddress = function() return 999 end, K2_GetActorLocation = function() return {X = 10, Y = 0, Z = 0} end})
+    unloadedWatcher:rememberSpawn(fallbackBuf, closePooled)
+    unloadedWatcher:finishSpawn(unloadedDef, fallbackBuf)
+    local nextBuf = assert(unloadedWatcher:watchSpawn(unloadedDef, {X = 0, Y = 0, Z = 0}))
+    assert(#nextBuf == 1 and nextBuf[1] == closePooled)
+    unloadedWatcher:finishSpawn(unloadedDef, nextBuf)
+
     local world = object({GetAddress = function() return 77 end})
     local eve = object({GetAddress = function() return 1 end, GetWorld = function() return world end,
         GetActorBottomLocation = function() return {X = 0, Y = 0, Z = 0} end})

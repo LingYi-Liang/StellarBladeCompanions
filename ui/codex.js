@@ -65,7 +65,7 @@
     let locale, actionKey, pending, guestRow, extraKey;
     let activeGuests = [];
     let results = [], painted = 0;
-    const pageSize = 8;
+    const pageSize = 36;
     const numberFormats = {en: new Intl.NumberFormat("en"), zh: new Intl.NumberFormat("zh-CN")};
 
     const name = card => t(card.labels.zh, card.labels.en);
@@ -98,7 +98,8 @@
       const activeMatch = isAlly ? findActiveByRow(view.variant.row) : undefined;
       const dismiss = Boolean(activeMatch);
       const actual = activeMatch?.state !== "spawning" ? activeMatch?.canFight : undefined;
-      const canFight = actual ?? stellarCombat.rows[view.variant.row]?.some(path => path.includes("/BehaviorTree/Monster/"));
+      const canFight = actual ?? (typeof stellarCombat !== "undefined" &&
+        stellarCombat?.rows?.[view.variant.row]?.some(path => path.includes("/BehaviorTree/Monster/")));
       if (summonRole === "enemy") {
         view.combat.textContent = t("敌对阵营 · 原生 AI 交战", "Hostile · native AI combat");
       } else if (summonRole === "wild") {
@@ -184,6 +185,10 @@
       empty.hidden = results.length > 0;
       more.hidden = !results.length;
       appendCards();
+      if (shown && !more.hidden) {
+        observer.unobserve(more);
+        observer.observe(more);
+      }
     }
 
     function buildCards() {
@@ -255,7 +260,8 @@
           : pending.row ? findActiveByRow(pending.row) : current;
         const superseded = switching && (!targetGuest || targetGuest.canFight !== true);
         const confirmed = worldAction
-          || (pending.dismiss ? !findActiveByRow(pending.dismissRow)
+          || (pending.dismiss
+            ? (pending.id ? !activeGuests.some(item => item.id === pending.id) : !findActiveByRow(pending.dismissRow))
             : Boolean(targetGuest) && (!switching || pending.fight === targetGuest.fight));
         if (!snap.connected || pending.session !== snap.status?.session || superseded || (!pending.waiting && confirmed)) {
           pending = undefined;
@@ -363,19 +369,24 @@
       const attempt = {...target, session: api.snapshot().status?.session, waiting: true};
       pending = attempt;
       refresh();
-      const result = await api.command(cmd, args, {success});
-      if (pending !== attempt) return;
-      if (!result.ok) pending = undefined;
-      else {
-        attempt.waiting = false;
-        setTimeout(() => {
-          if (pending === attempt) {
-            pending = undefined;
-            refresh();
-          }
-        }, 1200);
+      try {
+        const result = await api.command(cmd, args, {success});
+        if (pending !== attempt) return;
+        if (!result.ok) pending = undefined;
+        else {
+          attempt.waiting = false;
+          setTimeout(() => {
+            if (pending === attempt) {
+              pending = undefined;
+              refresh();
+            }
+          }, 1200);
+        }
+      } catch {
+        if (pending === attempt) pending = undefined;
+      } finally {
+        refresh();
       }
-      refresh();
     }
 
     search.addEventListener("input", filterCards);
@@ -410,7 +421,17 @@
         void setGuestCombat(fightBtn.dataset.extraFight === "true", fightBtn.dataset.guestId || undefined);
       }
     });
-    return {render(visible) { shown = visible; refresh(); }};
+    return {
+      render(visible) {
+        const becameVisible = visible && !shown;
+        shown = visible;
+        refresh();
+        if (becameVisible && !more.hidden) {
+          observer.unobserve(more);
+          observer.observe(more);
+        }
+      }
+    };
   }
 
   window.SCCodex = {create};

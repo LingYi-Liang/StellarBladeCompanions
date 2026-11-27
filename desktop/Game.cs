@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Microsoft.Win32;
 
 namespace StellarBladeCompanions
@@ -63,8 +65,70 @@ namespace StellarBladeCompanions
             }
         }
 
+        const int ProcessQueryLimitedInformation = 0x1000;
+        const int ErrorAccessDenied = 5;
+        const uint StillActive = 259;
+        readonly object processCacheLock = new object();
+        HashSet<int> cachedPids = new HashSet<int>();
+        int lastFullScanTick;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr OpenProcess(int desiredAccess, bool inheritHandle, int processId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder exeName, ref int size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr handle);
+
+        bool MatchesRunningGame(int pid, bool requireActiveCheck)
+        {
+            IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+            if (handle == IntPtr.Zero)
+                return !requireActiveCheck && Marshal.GetLastWin32Error() == ErrorAccessDenied;
+            try
+            {
+                if (requireActiveCheck)
+                {
+                    uint code;
+                    if (!GetExitCodeProcess(handle, out code) || code != StillActive)
+                        return false;
+                }
+                var buffer = new StringBuilder(1024);
+                int capacity = buffer.Capacity;
+                if (!QueryFullProcessImageNameW(handle, 0, buffer, ref capacity))
+                    return !requireActiveCheck;
+                return String.Equals(buffer.ToString(0, capacity), Exe, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+        }
+
         public HashSet<int> Processes()
         {
+            int now = Environment.TickCount;
+            lock (processCacheLock)
+            {
+                if (cachedPids.Count > 0 && unchecked((uint)(now - lastFullScanTick)) < 3000u)
+                {
+                    var stillRunning = new HashSet<int>();
+                    foreach (int pid in cachedPids)
+                    {
+                        if (MatchesRunningGame(pid, true)) stillRunning.Add(pid);
+                    }
+                    if (stillRunning.Count > 0)
+                    {
+                        cachedPids = stillRunning;
+                        return new HashSet<int>(stillRunning);
+                    }
+                }
+            }
+
             var result = new HashSet<int>();
             foreach (var process in Process.GetProcessesByName(Shipping))
             {
@@ -72,16 +136,16 @@ namespace StellarBladeCompanions
                 {
                     try
                     {
-                        if (String.Equals(process.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase))
+                        if (MatchesRunningGame(process.Id, false))
                             result.Add(process.Id);
-                    }
-                    catch (System.ComponentModel.Win32Exception)
-                    {
-                        // A game run at higher integrity is detectable by name even when its path is inaccessible.
-                        result.Add(process.Id);
                     }
                     catch (InvalidOperationException) { }
                 }
+            }
+            lock (processCacheLock)
+            {
+                cachedPids = new HashSet<int>(result);
+                lastFullScanTick = now;
             }
             return result;
         }
@@ -174,21 +238,39 @@ namespace StellarBladeCompanions
             try
             {
                 File.WriteAllText(staging, contents, Utf8);
-                try
+                int attempts = replace ? 5 : 1;
+                for (int attempt = 1; ; attempt++)
                 {
-                    if (replace && File.Exists(path))
-                        File.Replace(staging, path, null);
-                    else
+                    try
+                    {
+                        if (replace && File.Exists(path))
+                            File.Replace(staging, path, null);
+                        else
+                            File.Move(staging, path);
+                        break;
+                    }
+                    catch (FileNotFoundException)
+                    {
                         File.Move(staging, path);
-                }
-                catch (FileNotFoundException)
-                {
-                    File.Move(staging, path);
+                        break;
+                    }
+                    catch (IOException)
+                    {
+                        if (attempt >= attempts) throw;
+                        Thread.Sleep(50);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        if (attempt >= attempts) throw;
+                        Thread.Sleep(50);
+                    }
                 }
             }
             finally
             {
-                if (File.Exists(staging)) File.Delete(staging);
+                try { if (File.Exists(staging)) File.Delete(staging); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
     }

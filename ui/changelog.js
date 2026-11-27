@@ -1,6 +1,37 @@
 // Structured bilingual release bulletins and version history (newest first).
 window.SCChangelog = [
   {
+    version: "2.3.4",
+    date: "2026-11-28T06:40:00+08:00",
+    canSwitch: true,
+    notes: {
+      zh: [
+        "红莲精准摘帽、外观模组热刷新与全链路流畅度升级",
+        "新增内容",
+        "红莲卡片新增「外观」栏与「摘下斗笠」开关（默认关闭）：精准隐藏斗笠与帽檐毛领，完整保留长发、披肩、袖口与长靴，在场时切换即时生效；默认关闭以完全保留外部外观替换模组原貌。",
+        "红莲卡片与「设置 → 小队偏好」新增「刷新同伴外观」按钮：游戏途中切换动态换装模组后可一键原地重刷场上同伴与友方助战角色外观，保留当前形态、指令与待命状态。",
+        "「设置 → 模组更新与公告」支持双语更新公告、镜像加速检测与一键整包升级/历史版本回退，切换后桌面助手与游戏内模组同步变为所选版本号并保留个人设置。",
+        "体验调整",
+        "大幅降低换图、首次召唤及多同伴随行时的瞬时开销；桌面助手改为后台检测进程与缓存列表，界面操作全程零卡顿；图鉴单批加载提升至 36 张。",
+        "问题修复",
+        "修正 2.3.3 开启红莲「摘下斗笠」时误隐藏披肩与长靴的问题，载入后自动恢复此前被隐藏的外衣部分。",
+        "修复中距离索敌导致同伴战斗模式反复切换与频繁传送的问题；修复极端情况下同伴槽位持续忙碌、空中刷新外观掉队及回退旧版本后被自动覆盖的问题。"
+      ],
+      en: [
+        "Scarlet bamboo hat toggle, outfit refresh, and zero-hitch stability",
+        "What's new",
+        "Added an Appearance card and Hide bamboo hat switch for Scarlet (off by default): cleanly hides her bamboo hat and fur trim while keeping her long hair, coat, sleeves, and boots intact, updating live while she is present.",
+        "Added Refresh companion appearance in Scarlet's card and Settings → Squad preferences to reload active companions and friendly Codex allies in place after switching dynamic outfit mods.",
+        "Settings → Mod updates & bulletin supports bilingual release notes, mirror-accelerated downloads, and full-package version switching/rollback that updates both the assistant and the in-game mod together.",
+        "Adjustments",
+        "Eliminated map-transition, first-summon, and multi-companion frame hitches, moved assistant process/archive checks off the UI thread, and expanded Codex batch rendering to 36 cards.",
+        "Fixes",
+        "Fixed Scarlet's hat toggle in 2.3.3 hiding her coat and boots instead of her bamboo hat, automatically restoring any previously hidden coat sections.",
+        "Fixed mid-range enemy locks causing repeated combat mode switching and warps, bounded cleanup/speed retries so slots never stay busy, preserved squad membership if appearance refresh fails, and prevented auto-sync from overwriting rollbacks."
+      ]
+    }
+  },
+  {
     version: "2.3.3",
     date: "2026-11-28T04:40:00+08:00",
     canSwitch: true,

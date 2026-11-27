@@ -220,6 +220,7 @@ namespace StellarBladeCompanions
                 bindings["hold_all"] = alternative;
                 return;
             }
+            bindings["hold_all"] = "None";
         }
 
         static bool Apply(Dictionary<string, object> destination, Dictionary<string, object> source,

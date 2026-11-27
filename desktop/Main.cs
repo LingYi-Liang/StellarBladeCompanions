@@ -18,6 +18,7 @@ namespace StellarBladeCompanions
     {
         public string gamePath { get; set; }
         public string language { get; set; }
+        public string lastSyncedAppVersion { get; set; }
         public WindowPlacement window { get; set; }
 
         public static Preferences Load(string path, JavaScriptSerializer json)
@@ -63,8 +64,9 @@ namespace StellarBladeCompanions
         RuntimeNoticeFeed noticeFeed = new RuntimeNoticeFeed();
         RuntimeBridge bridge;
         Dictionary<string, object> config;
+        string[] cachedLocalVersions = new string[0];
         string installedVersion, rollbackVersion, runtimePath, lastPush, diagnostic;
-        bool installed, loaderFound, gameRunning, pageReady, acrylic, nativeDrag, installBusy, configBusy, autoSyncAttempted, closing;
+        bool installed, loaderFound, gameRunning, pageReady, acrylic, nativeDrag, installBusy, configBusy, autoSyncAttempted, pollingInstall, closing;
         Rectangle lastNormal;
         int lastNormalDpi = 96;
 
@@ -96,7 +98,7 @@ namespace StellarBladeCompanions
             web.Dock = DockStyle.Fill;
             Controls.Add(web);
             RestorePlacement();
-            installPoll.Tick += (sender, args) => RefreshInstallState(false);
+            installPoll.Tick += (sender, args) => PollInstallStateAsync();
         }
 
         void RestorePlacement()
@@ -182,8 +184,22 @@ namespace StellarBladeCompanions
             {
                 UpdateMinimum(DeviceDpi);
                 ApplyBackdrop();
-                var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(dataFolder, "WebView2"));
-                await web.EnsureCoreWebView2Async(environment);
+                CoreWebView2Environment environment = null;
+                for (int attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(dataFolder, "WebView2"));
+                        await web.EnsureCoreWebView2Async(environment);
+                        break;
+                    }
+                    catch (WebView2RuntimeNotFoundException) { throw; }
+                    catch (Exception)
+                    {
+                        if (closing || IsDisposed || attempt >= 5) throw;
+                    }
+                    await Task.Delay(250);
+                }
                 if (closing || IsDisposed) return;
                 var core = web.CoreWebView2;
                 pageCore = core;
@@ -344,6 +360,93 @@ namespace StellarBladeCompanions
 
         void SavePreferences() { Disk.WriteAtomic(settingsPath, json.Serialize(preferences)); }
 
+        void MarkAppVersionSynced()
+        {
+            autoSyncAttempted = true;
+            if (String.Equals(preferences.lastSyncedAppVersion, version, StringComparison.Ordinal)) return;
+            preferences.lastSyncedAppVersion = version;
+            try { SavePreferences(); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        async void RefreshLocalVersionsAsync()
+        {
+            if (closing || IsDisposed) return;
+            var found = await Task.Run(() => VersionArchive.ListLocalVersions(appFolder, dataFolder));
+            if (closing || IsDisposed) return;
+            if (!cachedLocalVersions.SequenceEqual(found, StringComparer.Ordinal))
+            {
+                cachedLocalVersions = found;
+                Push();
+            }
+        }
+
+        async void PollInstallStateAsync()
+        {
+            if (closing || IsDisposed || installBusy || pollingInstall) return;
+            pollingInstall = true;
+            try
+            {
+                var currentGame = game;
+                var probed = await Task.Run(() =>
+                {
+                    string path = currentGame == null ? null : currentGame.RuntimeRoot;
+                    bool hasMod = currentGame != null && currentGame.ModInstalled;
+                    var procs = currentGame == null ? new HashSet<int>() : currentGame.Processes();
+                    return new { path, hasMod, procs };
+                });
+                if (closing || IsDisposed || installBusy || currentGame != game) return;
+                gameProcesses = probed.procs;
+                gameRunning = gameProcesses.Count != 0;
+                loaderFound = probed.path != null;
+                if (probed.hasMod != installed || !String.Equals(probed.path, runtimePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    RefreshInstallState(true);
+                    return;
+                }
+                if (!autoSyncAttempted && !String.Equals(preferences.lastSyncedAppVersion, version, StringComparison.Ordinal)
+                    && installed && loaderFound && !gameRunning
+                    && (bridge == null || !bridge.State.connected)
+                    && BundledUpdateAvailable() && Directory.Exists(payload))
+                {
+                    await RunInitialAutoSyncAsync(currentGame, probed.path);
+                    return;
+                }
+                Push();
+            }
+            finally
+            {
+                pollingInstall = false;
+            }
+        }
+
+        async Task RunInitialAutoSyncAsync(Game targetGame, string path)
+        {
+            if (closing || IsDisposed || installBusy) return;
+            MarkAppVersionSynced();
+            installBusy = true;
+            try
+            {
+                ReleaseBridge();
+                await Task.Run(() => Installer.InstallBundled(targetGame, payload, version));
+                installedVersion = PackageStamp.ReadInstalled(targetGame.ModRoot);
+                rollbackVersion = Installer.RollbackVersion(targetGame);
+                diagnostic = null;
+            }
+            catch (Exception error) { diagnostic = error.Message; }
+            finally
+            {
+                installBusy = false;
+                if (!closing && !IsDisposed)
+                {
+                    ReplaceBridge(path);
+                    RefreshLocalVersionsAsync();
+                    Push();
+                }
+            }
+        }
+
         void RefreshInstallState(bool force)
         {
             if (closing || installBusy) return;
@@ -370,22 +473,14 @@ namespace StellarBladeCompanions
                 rollbackVersion = Installer.RollbackVersion(game);
                 ReplaceBridge(hasMod ? path : null);
             }
-            if (!autoSyncAttempted && installed && loaderFound && !gameRunning
+            if (!autoSyncAttempted && !String.Equals(preferences.lastSyncedAppVersion, version, StringComparison.Ordinal)
+                && installed && loaderFound && !gameRunning
                 && (bridge == null || !bridge.State.connected)
                 && BundledUpdateAvailable() && Directory.Exists(payload))
             {
-                autoSyncAttempted = true;
-                try
-                {
-                    ReleaseBridge();
-                    Installer.InstallBundled(game, payload, version);
-                    installedVersion = PackageStamp.ReadInstalled(game.ModRoot);
-                    rollbackVersion = Installer.RollbackVersion(game);
-                    diagnostic = null;
-                }
-                catch (Exception error) { diagnostic = error.Message; }
-                ReplaceBridge(path);
+                var _ = RunInitialAutoSyncAsync(game, path);
             }
+            RefreshLocalVersionsAsync();
             Push();
         }
 
@@ -448,7 +543,7 @@ namespace StellarBladeCompanions
                     gamePath = game == null ? "" : game.Root,
                     gameFound = game != null, ue4ss = loaderFound, installed, installedVersion,
                     packageVersion = version, isBeta = PackageStamp.IsBeta(version),
-                    localVersions = VersionArchive.ListLocalVersions(appFolder, dataFolder),
+                    localVersions = cachedLocalVersions,
                     rollbackAvailable = rollbackVersion != null, rollbackVersion,
                     updateConfigured = updates.Configured, bundledUpdateAvailable = BundledUpdateAvailable(),
                     gameRunning, language = preferences.language, installBusy,
@@ -612,9 +707,11 @@ namespace StellarBladeCompanions
         async Task<RuntimeResult> CheckUpdatesAsync()
         {
             if (installBusy) return Result(false, "busy");
-            var localVersions = VersionArchive.ListLocalVersions(appFolder, dataFolder);
+            var localVersions = await Task.Run(() => VersionArchive.ListLocalVersions(appFolder, dataFolder));
+            cachedLocalVersions = localVersions;
             if (!updates.Configured)
             {
+                Push();
                 return Result(true, "ok", new
                 {
                     currentVersion = version,
@@ -629,6 +726,7 @@ namespace StellarBladeCompanions
                 string baseline = installedVersion ?? version;
                 bool newerThanApp = PackageStamp.CompareVersions(offer.version, version) > 0;
                 bool newerThanInstalled = PackageStamp.CompareVersions(offer.version, baseline) > 0;
+                Push();
                 return Result(true, "ok", new
                 {
                     currentVersion = version,
@@ -651,7 +749,7 @@ namespace StellarBladeCompanions
             }
         }
 
-        async Task<RuntimeResult> ApplyVersionAsync(string targetVersion)
+        async Task<RuntimeResult> ApplyVersionAsync(string targetVersion, UpdateOffer precheckedOffer = null)
         {
             if (installBusy || configBusy) return Result(false, "busy");
             if (String.IsNullOrWhiteSpace(targetVersion)) return Result(false, "invalid_request");
@@ -663,26 +761,43 @@ namespace StellarBladeCompanions
             var targetGame = game != null && game.LoaderRoot != null ? game : null;
             installBusy = true;
             diagnostic = null;
+            bool unmappedHost = false;
+            bool restarting = false;
             string stagingRoot = Path.Combine(dataFolder, "updates", "staging-" + Guid.NewGuid().ToString("N"));
             try
             {
                 ReleaseBridge();
                 Push();
                 var local = await Task.Run(() => VersionArchive.FindLocal(appFolder, dataFolder, targetVersion));
-                UpdateOffer remoteOffer = null;
+                UpdateOffer remoteOffer = precheckedOffer != null && precheckedOffer.version == targetVersion ? precheckedOffer : null;
                 byte[] downloadedBytes = null;
                 if (local == null)
                 {
                     if (!updates.Configured) return Result(false, "update_unconfigured");
-                    remoteOffer = await updates.FindVersionOffer(targetVersion);
+                    if (remoteOffer == null) remoteOffer = await updates.FindVersionOffer(targetVersion);
                     downloadedBytes = await updates.Fetch(remoteOffer);
                 }
+                if (closing || IsDisposed) return Result(false, "cancelled");
+                if (game != null && game.Processes().Count != 0) return Result(false, "game_running");
 
                 if (local == null && remoteOffer != null && remoteOffer.packageKind != "app")
                 {
-                    if (targetGame == null) return Result(false, targetGame == null && game == null ? "game_missing" : "ue4ss_missing");
+                    if (targetGame == null) return Result(false, game == null ? "game_missing" : "ue4ss_missing");
                     await Task.Run(() => Installer.InstallDownload(targetGame, downloadedBytes, targetVersion, true));
+                    MarkAppVersionSynced();
                     return Result(true, "updated", new { version = targetVersion, restarted = false });
+                }
+
+                string currentRoot = Path.GetFullPath(appFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                bool swapInPlace = local == null || !local.IsSibling;
+                if (swapInPlace && pageCore != null)
+                {
+                    try
+                    {
+                        pageCore.ClearVirtualHostNameToFolderMapping(Host);
+                        unmappedHost = true;
+                    }
+                    catch (Exception) { }
                 }
 
                 string launchFolder = null;
@@ -692,14 +807,9 @@ namespace StellarBladeCompanions
                     string bundleRoot = local != null
                         ? local.Root
                         : VersionArchive.UnpackFullArchive(downloadedBytes, stagingRoot, targetVersion);
-                    string modPayload = Path.Combine(bundleRoot, "mod", Game.ModName);
-                    if (targetGame != null && Directory.Exists(modPayload))
-                        Installer.InstallBundled(targetGame, modPayload, targetVersion, true);
 
-                    string currentRoot = Path.GetFullPath(appFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                     if (local != null && local.IsSibling)
                     {
-                        VersionArchive.TryUpdateDesktopShortcut(Application.ExecutablePath, local.Root);
                         launchFolder = local.Root;
                     }
                     else
@@ -707,11 +817,20 @@ namespace StellarBladeCompanions
                         AppSwap.Apply(bundleRoot, currentRoot);
                         launchFolder = currentRoot;
                     }
+
+                    string modPayload = Path.Combine(swapInPlace ? currentRoot : bundleRoot, "mod", Game.ModName);
+                    if (targetGame != null && Directory.Exists(modPayload))
+                        Installer.InstallBundled(targetGame, modPayload, targetVersion, true);
                 });
 
-                if (launchFolder != null && (!String.Equals(targetVersion, version, StringComparison.Ordinal) ||
-                    !String.Equals(launchFolder, Path.GetFullPath(appFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), StringComparison.OrdinalIgnoreCase)))
+                MarkAppVersionSynced();
+                if (local != null && local.IsSibling)
+                    VersionArchive.TryUpdateDesktopShortcut(Application.ExecutablePath, local.Root);
+
+                if (!closing && !IsDisposed && launchFolder != null && (!String.Equals(targetVersion, version, StringComparison.Ordinal) ||
+                    !String.Equals(launchFolder, currentRoot, StringComparison.OrdinalIgnoreCase)))
                 {
+                    restarting = true;
                     MainProgram.ScheduleRelaunch(launchFolder);
                     BeginInvoke((Action)Close);
                     return Result(true, "restarting", new { version = targetVersion, restarted = true });
@@ -725,11 +844,16 @@ namespace StellarBladeCompanions
             }
             finally
             {
+                if (unmappedHost && !restarting && !closing && !IsDisposed && pageCore != null)
+                {
+                    try { pageCore.SetVirtualHostNameToFolderMapping(Host, Path.Combine(appFolder, "ui"), CoreWebView2HostResourceAccessKind.Deny); }
+                    catch (Exception) { }
+                }
                 if (Directory.Exists(stagingRoot))
                     try { Directory.Delete(stagingRoot, true); } catch (Exception) { }
                 string detail = diagnostic;
                 installBusy = false;
-                if (!closing && !IsDisposed)
+                if (!restarting && !closing && !IsDisposed)
                 {
                     RefreshInstallState(true);
                     if (detail != null) { diagnostic = detail; Push(); }
@@ -746,6 +870,7 @@ namespace StellarBladeCompanions
             if (operation == "rollback" && rollbackVersion == null) return Result(false, "rollback_unavailable");
             if (operation == "install" && !Directory.Exists(payload)) return Result(false, "package_missing");
             if (operation == "update" && !updates.Configured && !BundledUpdateAvailable()) return Result(false, "update_unconfigured");
+            UpdateOffer precheckedModOffer = null;
             if (operation == "update" && updates.Configured)
             {
                 UpdateOffer fullOffer = null;
@@ -759,8 +884,9 @@ namespace StellarBladeCompanions
                 if (fullOffer != null && fullOffer.packageKind == "app" &&
                     PackageStamp.CompareVersions(fullOffer.version, version) > 0)
                 {
-                    return await ApplyVersionAsync(fullOffer.version);
+                    return await ApplyVersionAsync(fullOffer.version, fullOffer);
                 }
+                if (fullOffer != null && fullOffer.packageKind == "mod") precheckedModOffer = fullOffer;
             }
             var target = game;
             installBusy = true;
@@ -774,25 +900,31 @@ namespace StellarBladeCompanions
                 {
                     if (updates.Configured)
                     {
-                        UpdateOffer offer = null;
-                        try { offer = await updates.Check(false); }
-                        catch (System.Net.Http.HttpRequestException) { if (!BundledUpdateAvailable()) throw; }
-                        catch (TaskCanceledException) { if (!BundledUpdateAvailable()) throw; }
+                        UpdateOffer offer = precheckedModOffer;
+                        if (offer == null)
+                        {
+                            try { offer = await updates.Check(false); }
+                            catch (System.Net.Http.HttpRequestException) { if (!BundledUpdateAvailable()) throw; }
+                            catch (TaskCanceledException) { if (!BundledUpdateAvailable()) throw; }
+                        }
                         if (offer != null && installedVersion != null && PackageStamp.CompareVersions(offer.version, installedVersion) <= 0
                             && !BundledUpdateAvailable()) return Result(true, "up_to_date");
                         if (offer != null && (!BundledUpdateAvailable() || PackageStamp.CompareVersions(offer.version, version) >= 0))
                         {
                             var bytes = await updates.Fetch(offer);
                             await Task.Run(() => Installer.InstallDownload(target, bytes, offer.version));
+                            MarkAppVersionSynced();
                             return Result(true, "updated");
                         }
                     }
                     await Task.Run(() => Installer.InstallBundled(target, payload, version));
+                    MarkAppVersionSynced();
                     return Result(true, "updated");
                 }
                 if (operation == "rollback")
                 {
                     await Task.Run(() => Installer.Rollback(target));
+                    MarkAppVersionSynced();
                     return Result(true, "rolled_back");
                 }
                 if (operation == "uninstall")
@@ -801,6 +933,7 @@ namespace StellarBladeCompanions
                     return Result(true, "uninstalled");
                 }
                 await Task.Run(() => Installer.InstallBundled(target, payload, version));
+                MarkAppVersionSynced();
                 return Result(true, "installed");
             }
             catch (Exception error)
@@ -868,6 +1001,7 @@ namespace StellarBladeCompanions
         [STAThread]
         static void Main(string[] args)
         {
+            System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
             int oldPid;
             if (args != null && args.Length >= 2 && args[0] == "--wait-for" && Int32.TryParse(args[1], out oldPid))
             {

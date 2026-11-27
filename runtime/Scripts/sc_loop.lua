@@ -146,7 +146,7 @@ function Loop:runFrame()
             if not ok then
                 self.log:write("frame:" .. task.name, "Frame " .. task.name .. ": " .. result.traceback, result.message)
             end
-            if not ok or result == true then deactivate(self, task) end
+            if ok and result == true then deactivate(self, task) end
         end
     end
     self.inFrame = false

@@ -112,7 +112,7 @@ for _, id in ipairs(Roster.order) do
 end
 
 function Companions.reply(ok, code, data)
-    local message = MESSAGES[code]
+    local message = MESSAGES[code] or MESSAGES.ok
     data = data or {}
     data.messageZh = message.zh
     return ok, code, message.en, data
@@ -183,8 +183,9 @@ end
 
 local function owns(object, uid, worldKey, unconfirmed)
     if not worldKey or not Actor.valid(object) or not Actor.inWorld(object, {worldKey = worldKey}) then return false end
-    if Actor.hasForeignTag(object) then return false end
-    return unconfirmed == true or Actor.taggedUid(object) == uid
+    local tagged, story = Actor.inspectTags(object)
+    if story then return false end
+    return unconfirmed == true or tagged == uid
 end
 
 function Companions:handoff()
@@ -257,7 +258,7 @@ function Companions:configure(config)
             entry.settings = settings
             if stanceChanged then entry.requested = settings.stance end
             if stanceChanged or nativeChanged then
-                entry.treeRetryAt, entry.nativeCooldownUntil = nil, nil
+                entry.treeRetryAt, entry.nativeCooldownUntil, entry.vetoCooldownUntil = nil, nil, nil
             end
             if hatChanged and owns(entry.actor, entry.uid, self.worldKey) then
                 self:syncAppearance(entry)
@@ -304,6 +305,23 @@ function Companions:recordEvent(id, action, code)
 end
 
 function Companions:persist(now, writeSlot)
+    if self.pendingConfigMutators and #self.pendingConfigMutators > 0 and now >= (self.nextConfigWrite or -math.huge) then
+        if not writeSlot() then return end
+        local mutators = self.pendingConfigMutators
+        self.pendingConfigMutators = nil
+        local raw = Fs.exists(self.configPath) and Fs.read(self.configPath, 16 * 1024) or nil
+        local parsed = raw and Json.decode(raw:gsub("^\239\187\191", "")) or nil
+        if type(parsed) == "table" and parsed ~= Json.null then
+            for _, mutator in ipairs(mutators) do mutator(parsed) end
+            local ok, reason = Fs.writeAtomic(self.configPath, Json.encode(parsed) .. "\n")
+            if not ok then
+                self.pendingConfigMutators = mutators
+                self.nextConfigWrite = now + 0.5
+                self.log:write("config_write", "Could not save config.json: " .. tostring(reason))
+            end
+        end
+        return
+    end
     if not self.dirty or now < self.nextWrite or not writeSlot() then return end
     local data = Json.encode({active = self.active, stance = self.stances, form = self.forms})
     local ok, reason = self.fs.writeAtomic(self.path, data)
@@ -332,7 +350,8 @@ end
 function Companions:syncOwnedAddresses()
     local map = {}
     for _, entry in pairs(self.entries) do
-        local addr = entry.actor and Actor.address(entry.actor)
+        local addr = entry.actor and Actor.address(entry.actor) or nil
+        entry.addr = addr
         if addr then map[addr] = true end
     end
     self.ownedByAddress = map
@@ -342,16 +361,19 @@ function Companions:watchBattle()
     if self.hook or self.hookAttempted then return end
     self.hookAttempted = true
     local ok, pre, post = pcall(self.env.RegisterHook, BATTLE_HOOK, function(context, isBattle)
-        -- Two wrappers of the same UObject are different Lua values; compare addresses.
-        local addr = Actor.address(context:get())
-        if not addr then return end
-        local active = isBattle:get() == true
-        if self.eveAddress and addr == self.eveAddress then
-            self.battleEvent = active
-        end
-        if self.ownedByAddress and self.ownedByAddress[addr] then
-            self.unitBattleEvents[addr] = active
-        end
+        pcall(function()
+            if not context or not isBattle then return end
+            -- Two wrappers of the same UObject are different Lua values; compare addresses.
+            local addr = Actor.address(context:get())
+            if not addr then return end
+            local active = isBattle:get() == true
+            if self.eveAddress and addr == self.eveAddress then
+                self.battleEvent = active
+            end
+            if self.ownedByAddress and self.ownedByAddress[addr] then
+                self.unitBattleEvents[addr] = active
+            end
+        end)
     end)
     if ok and type(pre) == "number" and type(post) == "number" then
         self.hook = self.loop:trackHook(BATTLE_HOOK, pre, post)
@@ -388,7 +410,7 @@ function Companions:anyInCombat()
 end
 
 function Companions:updateUnitBattle(entry, now)
-    local addr = Actor.address(entry.actor)
+    local addr = entry.addr or Actor.address(entry.actor)
     local event = addr and self.unitBattleEvents[addr]
     if addr then self.unitBattleEvents[addr] = nil end
     local grace = entry.claimedAt and now < entry.claimedAt + 1.5
@@ -492,6 +514,7 @@ function Companions:resolveGuestTree(def, actor)
     if name then
         local objectPath = path .. "." .. name
         local cached = self.treeAssets[objectPath]
+        if cached == false then return nil, "tree_unavailable" end
         if Actor.valid(cached) then return cached end
         -- Read the already-attached BehaviorTree asset directly off the spawned pawn's
         -- BrainComponent before calling StaticFindObject (which walks GUObjectArray when
@@ -517,6 +540,7 @@ function Companions:resolveGuestTree(def, actor)
                 return tree
             end
         end
+        self.treeAssets[objectPath] = false
     end
     return nil, "tree_unavailable"
 end
@@ -533,7 +557,11 @@ function Companions:spawnLog(def, times, code)
 end
 
 function Companions:resolveDlc(def, allowLoad)
-    local available = self.native:resolveClass(def, allowLoad) ~= nil
+    local now = self.clock()
+    local shouldLoad = allowLoad and (self.dlcAvailable ~= false or now >= (self.dlcRetryAt or -math.huge))
+    local available = self.native:resolveClass(def, shouldLoad) ~= nil
+    if not available and shouldLoad then self.dlcRetryAt = now + 30 end
+    if available then self.dlcRetryAt = nil end
     if self.dlcAvailable ~= available then
         self.dlcAvailable, self.featuresDirty = available, true
     end
@@ -597,17 +625,19 @@ end
 function Companions:restoreSpeed(entry)
     if not entry.speedTouched then return true end
     local label = entry.slotId or entry.def.id
-    local tagged = Actor.valid(entry.actor) and Actor.taggedUid(entry.actor)
-    if Actor.hasForeignTag(entry.actor) or (tagged and tagged ~= entry.uid) then
+    local tagged, story = Actor.inspectTags(entry.actor)
+    if story or (tagged and tagged ~= entry.uid) then
         self.speedRestores[entry.uid], entry.speedTouched = nil, nil
         return true
     end
-    local component, original = entry.speedComponent, entry.originalRunSpeed
+    local component = Actor.valid(entry.speedComponent) and entry.speedComponent or Actor.movement(entry.actor)
+    local original = entry.originalRunSpeed
     local speed, reason = Actor.setComponentRunSpeed(component, original)
     if speed == nil then
         if Actor.valid(component) or Actor.valid(entry.actor) then
             self.speedRestores[entry.uid] = {
                 actor = entry.actor, component = component, value = original, id = label,
+                worldKey = self.worldKey, tries = 0,
             }
             self.featuresDirty = true
         end
@@ -621,11 +651,17 @@ end
 
 function Companions:retrySpeedRestores()
     for uid, pending in pairs(self.speedRestores) do
-        local tagged = Actor.valid(pending.actor) and Actor.taggedUid(pending.actor)
-        local foreign = Actor.hasForeignTag(pending.actor) or (tagged ~= nil and tagged ~= uid)
+        local crossWorld = pending.worldKey ~= nil and self.worldKey ~= nil and pending.worldKey ~= self.worldKey
+        local tagged, story = Actor.inspectTags(pending.actor)
+        local foreign = crossWorld or story or (tagged ~= nil and tagged ~= uid)
+        local component = Actor.valid(pending.component) and pending.component or Actor.movement(pending.actor)
         local speed, reason
-        if not foreign then speed, reason = Actor.setComponentRunSpeed(pending.component, pending.value) end
-        if foreign or speed ~= nil or (not Actor.valid(pending.component) and not Actor.valid(pending.actor)) then
+        if not foreign then
+            pending.tries = (pending.tries or 0) + 1
+            speed, reason = Actor.setComponentRunSpeed(component, pending.value)
+        end
+        if foreign or speed ~= nil or (not Actor.valid(component) and not Actor.valid(pending.actor))
+            or (pending.tries or 0) >= 5 then
             self.speedRestores[uid] = nil
             for _, entry in pairs(self.entries) do
                 if entry.uid == uid then entry.runSpeed, entry.speedTouched = speed, nil end
@@ -676,7 +712,8 @@ end
 
 function Companions:ensurePassThrough(entry, eve, now)
     local wanted = self.config.pass_through ~= false
-    local key = wanted and Actor.address(eve) or nil
+    local key = wanted and (self.eveAddress or Actor.address(eve)) or nil
+    local refreshDelay = 2 + ((entry.order or 0) % 4) * 0.25
     if entry.passEveKey ~= key then
         self:releasePassThrough(entry)
         if not wanted or not key then return end
@@ -684,7 +721,7 @@ function Companions:ensurePassThrough(entry, eve, now)
         local ok, reason = Actor.passThrough(entry.actor, eve, true, state)
         if ok then
             entry.passEve, entry.passEveKey, entry.passState = eve, key, state
-            entry.nextPassRefresh = (now or self.clock()) + 1
+            entry.nextPassRefresh = (now or self.clock()) + refreshDelay
         else
             -- Do not retry every survey; a new EVE pawn tries again.
             entry.passEveKey = key
@@ -692,17 +729,17 @@ function Companions:ensurePassThrough(entry, eve, now)
             self.log:write("pass:" .. label, label .. " pass-through failed: " .. tostring(reason))
         end
     elseif entry.passEve and now and now >= (entry.nextPassRefresh or 0) then
-        entry.nextPassRefresh = now + 1
+        entry.nextPassRefresh = now + refreshDelay
         Actor.passThrough(entry.actor, eve, true, entry.passState)
     end
     if wanted and Actor.valid(entry.actor) then
-        local ownAddr = Actor.address(entry.actor)
+        local ownAddr = entry.addr or Actor.address(entry.actor)
         if ownAddr then
             local peers = entry.peerIgnored or {}
             entry.peerIgnored = peers
             for _, other in pairs(self.entries) do
                 if other ~= entry and Actor.valid(other.actor) then
-                    local otherAddr = Actor.address(other.actor)
+                    local otherAddr = other.addr or Actor.address(other.actor)
                     if otherAddr and otherAddr ~= ownAddr and not peers[otherAddr] then
                         if Actor.ignorePeer(entry.actor, other.actor, true) then
                             peers[otherAddr] = other.actor
@@ -745,9 +782,14 @@ function Companions:retryCleanup(ctx, now)
         elseif now >= pending.nextAt then
             pending.nextAt = now + 2
             if not self.speedRestores[pending.uid] then
+                pending.tries = (pending.tries or 0) + 1
                 self.native:unmark(pending.actor, pending.uid)
                 if Actor.destroy(pending.actor) then
                     self.cleanup[id] = nil
+                elseif pending.tries >= 5 then
+                    Actor.visibility(pending.actor, true)
+                    self.cleanup[id] = nil
+                    self.log:write("cleanup_abandoned:" .. id, "Released un-destroyable actor for " .. id)
                 elseif pending.uid and pending.tribe then
                     self.native:mark(pending.actor, pending.uid, pending.tribe)
                 end
@@ -1308,7 +1350,7 @@ function Companions:act(cmd, id, args, ctx, now)
         entry.skills = skills
         if #skills == 0 then return false, "passive_only" end
     end
-    entry.nativeCooldownUntil = nil
+    entry.nativeCooldownUntil, entry.vetoCooldownUntil = nil, nil
     local mode = self:wantedTree(entry, args.stance, now)
     local ok, detail = true
     if not entry.follow:isRegrouping() then ok, detail = self:install(entry, mode) end
@@ -1334,13 +1376,9 @@ end
 -- SB-UE4SS 1.3 has no Lua unload callback. Run this on the game thread before
 -- asking the loader to remove the mod. Suspend spawning until a fresh load.
 function Companions:saveDiskConfig(mutator)
-    if self.fs ~= Fs or not Fs.exists(self.configPath) then return end
-    local raw = Fs.read(self.configPath, 16 * 1024)
-    if not raw then return end
-    local parsed = Json.decode(raw:gsub("^\239\187\191", ""))
-    if type(parsed) ~= "table" or parsed == Json.null then return end
-    mutator(parsed)
-    Fs.writeAtomic(self.configPath, Json.encode(parsed) .. "\n")
+    if self.fs ~= Fs or type(mutator) ~= "function" then return end
+    self.pendingConfigMutators = self.pendingConfigMutators or {}
+    self.pendingConfigMutators[#self.pendingConfigMutators + 1] = mutator
 end
 
 function Companions:cycleStance(ctx, now)
@@ -1499,6 +1537,8 @@ function Companions:command(name, args)
                 ids[#ids + 1] = slot
                 snapshots[slot] = {
                     form = entry.def.form,
+                    savedForm = self.forms[slot],
+                    wasActive = self.active[slot] == true,
                     holding = entry.holding,
                     guestRow = isGuestSlot(slot) and entry.def.characterRow or nil,
                     restoreFight = isGuestSlot(slot) and entry.requested or nil,
@@ -1644,21 +1684,39 @@ function Companions:recordJob(now, ok, code, data)
     if not ok then
         job.failure = job.failure or code
         if (job.cmd == "summon" or job.cmd == "refresh_appearance") and code ~= "already_active" then
-            local entry = self.entries[id]
+            local snap = job.cmd == "refresh_appearance" and job.args and job.args.snapshots and job.args.snapshots[id]
             local retry = code == "not_grounded" or code == "no_ground" or code == "not_playable" or code == "busy"
+            if snap and snap.wasActive and not guestSlot then
+                self:markActive(id, true)
+                if self.forms[id] ~= snap.savedForm then
+                    self.forms[id], self.dirty = snap.savedForm, true
+                end
+            elseif snap and snap.guestRow and guestSlot and not self.entries[id] then
+                local guestIndex = GUEST_INDEX[id] or 1
+                local restored = self:entry(id, nil, nil, nil, {
+                    id = GUEST, characterRow = snap.guestRow, characterId = CodexRows[snap.guestRow],
+                    classPath = "/Script/SB.SBCharacter",
+                    slotAngle = GUEST_ANGLES[guestIndex] or GUEST_ANGLE,
+                    slotRadius = Follow.radius("far", (guestIndex - 1) % 3),
+                })
+                restored.requested = snap.restoreFight == true
+                self:transition(restored, "lost")
+                restored.restoreAt = retry and now + 2 or math.huge
+            end
+            local entry = self.entries[id]
             if self.active[id] then
                 if job.revive and retry then
                     job.revive.restoreAt = now + 2
                     self.entries[id], self.statusDirty = job.revive, true
                 else
-                    entry = entry or self:entry(id)
+                    entry = entry or self:entry(id, nil, snap and snap.form or nil)
                     self:transition(entry, "lost")
                     entry.restoreAt = retry and now + 2 or math.huge
                 end
-            elseif guestSlot and job.internal and entry and retry then
+            elseif guestSlot and (job.internal or snap) and entry and retry then
                 self:transition(entry, "lost")
                 entry.restoreAt = now + 2
-            elseif entry and not entry.actor then
+            elseif entry and not entry.actor and not (snap and guestSlot) then
                 self.entries[id], self.statusDirty = nil, true
             end
         end
@@ -1682,7 +1740,8 @@ function Companions:finishJobSpawn(ctx, state, now)
         if spawn.lateUntil then
             -- Watch for a late arrival without blocking later commands.
             self.lateSpawns[#self.lateSpawns + 1] = spawn
-        elseif code == "spawn_timeout" and spawn.entry.def.id ~= GUEST and (not ctx or state == "paused") then
+        elseif code == "spawn_timeout" and spawn.entry.def.id ~= GUEST and spawn.entry.def.id ~= WORLD_SPAWN
+            and (not ctx or state == "paused") then
             -- Preserve the remaining check for cleanup after gameplay resumes.
             self.interruptedSpawn = spawn
         end
@@ -1800,8 +1859,12 @@ end
 
 function Companions:changeWorld(key)
     if self.worldKey and self.worldKey ~= key then
-        self.skills = Skills.new(self.env, self.log)
-        self.treeAssets = {}
+        if self.skills then
+            self.skills.task, self.skills.failures = nil, nil
+        end
+        for path, asset in pairs(self.treeAssets) do
+            if asset == false or not Actor.valid(asset) then self.treeAssets[path] = nil end
+        end
     end
     if self.worldKey and key ~= self.worldKey then
         if self.spawn then self:abortSpawn(self.spawn, "world_changed") end
@@ -2138,12 +2201,17 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
         entry.distance, self.distanceDirty = distance, true
     end
     self:updateUnitBattle(entry, now)
-    local checkLock = guest and entry.guestTree ~= nil and entry.requested == true
+    if view.battle and entry.vetoCooldownUntil and entry.lastVeto == "leash" then
+        entry.vetoCooldownUntil = nil
+    end
+    local vetoCooling = entry.vetoCooldownUntil ~= nil and now < entry.vetoCooldownUntil
+    local checkLock = not vetoCooling and guest and entry.guestTree ~= nil and entry.requested == true
         and now >= (entry.nativeCooldownUntil or -math.huge) and not entry.follow:isRegrouping()
-    local mode = self:wantedTree(entry, entry.requested, now)
+    local mode = vetoCooling and "passive" or self:wantedTree(entry, entry.requested, now)
     local blocked, hasEnemy
     if mode ~= "passive" or checkLock then
-        blocked, hasEnemy = self.native:lockBarrier(entry, ctx, now, view.battle or entry.unitBattle == true)
+        local engagedLeash = view.battle or entry.unitBattle == true or entry.installed == "native"
+        blocked, hasEnemy = self.native:lockBarrier(entry, ctx, now, engagedLeash)
         if not blocked and hasEnemy and mode ~= "native" then
             mode = self:wantedTree(entry, entry.requested, now)
         end
@@ -2153,12 +2221,11 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
             self.log:write("target:" .. slotId, slotId .. " target veto: " .. blocked,
                 blocked .. ":" .. tostring(entry.lockTarget))
         end
-        if mode == "native" or entry.installed == "native" then
+        if mode == "native" or entry.installed == "native" or entry.nativeTree or entry.guestTree then
             entry.nativeCooldownUntil = now + (guest and 3 or 5)
-            mode = not guest and #entry.skills > 0 and self:wantedTree(entry, entry.requested, now) or "passive"
-        else
-            mode = "passive"
         end
+        if blocked == "leash" then entry.vetoCooldownUntil = now + 3 end
+        mode = "passive"
         if entry.installed ~= mode and (blocked == "friendly" or not skill)
             and now >= (entry.treeRetryAt or -math.huge) then
             Actor.stopMove(entry.actor)
@@ -2326,7 +2393,9 @@ function Companions:pump(ctx, state, writeSlot)
     if self.eve ~= eve then
         local address = Actor.address(eve)
         if not address or self.eveAddress ~= address then
-            if self.dlcAvailable == false then self.dlcAvailable, self.featuresDirty = nil, true end
+            if self.dlcAvailable == false then
+                self.dlcAvailable, self.dlcRetryAt, self.featuresDirty = nil, nil, true
+            end
             self.inBattle, self.hookBattle, self.lastEveSkill, self.battleEvent = false, false, nil, nil
             self.lastBattlePoll, self.ignoreBattlePoll, self.ignoreExitSkill = nil, nil, nil
             self.specialSince, self.normalSince = nil, nil

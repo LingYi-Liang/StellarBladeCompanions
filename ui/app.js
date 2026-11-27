@@ -215,11 +215,15 @@
     saveCount++;
     render();
     const performed = runtimeQueue.then(async () => {
-      const result = await request("saveConfig", {config: next});
-      if (result.ok || result.data?.saved) persistedConfig = next;
-      saveCount--;
-      if (!saveCount) config = persistedConfig;
-      render();
+      let result = {ok: false, code: "io_error"};
+      try {
+        result = await request("saveConfig", {config: next}, 20000);
+        if (result.ok || result.data?.saved) persistedConfig = next;
+      } finally {
+        saveCount = Math.max(0, saveCount - 1);
+        if (!saveCount) config = persistedConfig;
+        render();
+      }
       if (result.ok) {
         notify(result.code !== "saved_offline" && snapshot.connected ? t("设置已同步。", "Settings synced.") :
           t("设置已保存，进游戏后生效。", "Settings saved. They apply when the game starts."));
@@ -228,7 +232,7 @@
       } else notify(receipt(result.code));
       return result;
     });
-    runtimeQueue = performed;
+    runtimeQueue = performed.catch(() => {});
     return performed;
   }
 
@@ -246,26 +250,26 @@
     "clear_codex", "dismiss_guest", "set_guest_combat", "refresh_appearance",
   ]);
 
-  function command(cmd, args, options) {
+  function command(cmd, args, options = {}) {
     const expected = snapshot.status?.session;
     const run = runtimeQueue.then(async () => {
       let result;
       if (!snapshot.connected) result = {ok: false, code: "offline"};
       else if (expected !== snapshot.status?.session) result = {ok: false, code: "session_mismatch"};
-      else result = await request("command", {cmd, args}, longCommands.has(cmd) ? 20000 : 10000);
+      else result = await request("command", {cmd, args}, longCommands.has(cmd) ? 25000 : 10000);
       if (result.ok && result.code === "passive_only") notify(receipt(result.code));
       else {
         const rows = result.data?.results;
         const checked = Array.isArray(rows) && rows.length > 0;
         const complete = options.batch && checked && rows.every(row => row.ok || (cmd === "summon_all" && row.code === "already_active"));
         const partial = options.batch && checked && rows.some(row => row.ok && !row.data?.skipped);
-        if (result.ok || complete) notify(options.success(result));
+        if ((result.ok || complete) && typeof options.success === "function") notify(options.success(result));
         else if (partial) notify(t("已完成部分小队操作，请查看同伴状态。", "Some squad actions completed. Check the companions' status."));
         else notify(receipt(result.code));
       }
       return result;
     });
-    runtimeQueue = run;
+    runtimeQueue = run.catch(() => {});
     return run;
   }
 

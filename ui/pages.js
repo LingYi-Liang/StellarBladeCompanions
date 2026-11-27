@@ -60,6 +60,7 @@
     update_failed: ["更新未完成，请查看诊断。", "The update did not complete. Check diagnostics."],
     rollback_failed: ["回退未完成，请查看诊断。", "Rollback did not complete. Check diagnostics."],
     io_error: ["无法读写文件，请查看诊断。", "The files could not be read or written. Check diagnostics."],
+    timeout: ["操作超时，请稍后重试或查看诊断。", "The operation timed out. Try again or check diagnostics."],
     invalid_request: ["无法保存这项设置。", "This setting could not be saved."],
     busy: ["请等待当前操作完成。", "Wait for the current operation to finish."]
   };
@@ -81,6 +82,9 @@
   let pathDraft = null;
   let operation = null;
   let refreshBusy = false;
+  let composing = false;
+  let pointerActive = false;
+  let deferredRedraw = false;
   let updateCheck = { checking: false, latest: false, offer: null, error: null };
   let renderedKey;
 
@@ -307,7 +311,7 @@
       <summary>${t("运行时诊断", "Runtime diagnostics")}</summary>
       <dl>${rows.map(([name, value]) => `<dt>${name}</dt><dd>${html(value || "—")}</dd>`).join("")}</dl>
       ${status.protocol ? `<details data-detail="diagnostics-raw"><summary>${t("状态详情", "Status details")}</summary>
-        <pre>${html(JSON.stringify(status, null, 2))}</pre></details>` : ""}
+        <pre></pre></details>` : ""}
     </details>`;
   }
 
@@ -510,13 +514,22 @@
       </div>`;
   }
 
+  function syncDiagnosticsRaw() {
+    const rawDetails = root?.querySelector('[data-detail="diagnostics-raw"]');
+    if (rawDetails?.open && context?.snapshot?.status) {
+      const pre = rawDetails.querySelector("pre");
+      if (pre) pre.textContent = JSON.stringify(context.snapshot.status, null, 2);
+    }
+  }
+
   function redraw() {
+    deferredRedraw = false;
     const oldGrid = root.querySelector(".aux-grid");
     const scrollTop = oldGrid?.scrollTop ?? 0;
     const detailKey = (entry, index) => entry.dataset.detail || `${entry.className}#${index}`;
     const details = new Map(Array.from(root.querySelectorAll("details"), (entry, index) => [detailKey(entry, index), entry.open]));
     const focused = root.contains(document.activeElement) ? document.activeElement : null;
-    const focusAttrs = ["data-bind", "data-language", "data-tribe", "data-restore", "data-pass-through",
+    const focusAttrs = ["data-bind", "data-clear-bind", "data-language", "data-tribe", "data-restore", "data-pass-through",
       "data-native-ai", "data-notices", "data-operation", "data-check-online", "data-apply-version",
       "data-refresh-all-appearance", "data-scenario", "name", "data-reset-keys"];
     const focusAttr = focusAttrs.find(attr => focused?.hasAttribute(attr));
@@ -528,6 +541,7 @@
       const key = detailKey(entry, index);
       if (details.has(key)) entry.open = details.get(key);
     });
+    syncDiagnosticsRaw();
     if (focusAttr) {
       const replacement = [...root.querySelectorAll(`[${focusAttr}]`)]
         .find(el => el.getAttribute(focusAttr) === focusValue);
@@ -740,11 +754,25 @@
     } else if (data.scenario) window.SCMock?.setScenario(data.scenario);
   }
 
+  function flushDeferredRedraw() {
+    if (deferredRedraw && !composing && !pointerActive && (currentPage === "hotkeys" || currentPage === "settings") && !root?.hidden) {
+      redraw();
+    }
+  }
+
   function render(page, nextContext) {
     context = nextContext;
     if (!root) {
       root = document.querySelector("#aux-page");
       root.addEventListener("click", onClick);
+      root.addEventListener("toggle", event => {
+        if (event.target?.dataset?.detail === "diagnostics-raw") syncDiagnosticsRaw();
+      }, true);
+      root.addEventListener("compositionstart", () => { composing = true; });
+      root.addEventListener("compositionend", () => { composing = false; flushDeferredRedraw(); });
+      root.addEventListener("pointerdown", () => { pointerActive = true; });
+      window.addEventListener("pointerup", () => { if (pointerActive) { pointerActive = false; setTimeout(flushDeferredRedraw, 0); } });
+      window.addEventListener("pointercancel", () => { if (pointerActive) { pointerActive = false; flushDeferredRedraw(); } });
       root.addEventListener("input", event => {
         if (event.target.name === "gamePath") pathDraft = event.target.value;
       });
@@ -758,6 +786,9 @@
     }
     if (currentPage !== page) {
       finishRecording();
+      composing = false;
+      pointerActive = false;
+      deferredRedraw = false;
       root.replaceChildren();
       renderedKey = undefined;
     }
@@ -774,11 +805,14 @@
       if (key !== renderedKey) {
         const animate = renderedKey === undefined;
         renderedKey = key;
-        redraw();
-        if (animate) root.querySelector(".aux-grid").classList.add("swap");
+        if (!animate && (composing || pointerActive)) {
+          deferredRedraw = true;
+        } else {
+          redraw();
+          if (animate) root.querySelector(".aux-grid").classList.add("swap");
+        }
       } else {
-        const deviceStatus = root.querySelector(".aux-diagnostics pre");
-        if (deviceStatus && snapshot.status) deviceStatus.textContent = JSON.stringify(snapshot.status, null, 2);
+        syncDiagnosticsRaw();
       }
     }
   }

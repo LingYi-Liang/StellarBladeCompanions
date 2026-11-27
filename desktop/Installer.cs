@@ -193,37 +193,52 @@ namespace StellarBladeCompanions
             return list;
         }
 
-        async Task<byte[]> Download(string url, int maxSize)
+        async Task<byte[]> Download(string url, int maxSize, int timeoutSeconds = 45)
         {
             var uri = Https(url);
-            for (int hop = 0; hop < 5; hop++)
+            using (var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds)))
             {
-                using (var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+                for (int hop = 0; hop < 5; hop++)
                 {
-                    var code = (int)response.StatusCode;
-                    if (code >= 300 && code < 400 && response.Headers.Location != null)
+                    using (var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
                     {
-                        uri = Https(new Uri(uri, response.Headers.Location).AbsoluteUri);
-                        continue;
-                    }
-                    response.EnsureSuccessStatusCode();
-                    long? length = response.Content.Headers.ContentLength;
-                    if (length.HasValue && length.Value > maxSize)
-                        throw new InvalidDataException("The update download is larger than expected.");
-
-                    using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                    using (var output = new MemoryStream())
-                    using (var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(45)))
-                    {
-                        var block = new byte[16 * 1024];
-                        int count;
-                        while ((count = await input.ReadAsync(block, 0, block.Length, timeout.Token).ConfigureAwait(false)) != 0)
+                        var code = (int)response.StatusCode;
+                        if (code >= 300 && code < 400 && response.Headers.Location != null)
                         {
-                            if (output.Length + count > maxSize)
-                                throw new InvalidDataException("The update download is larger than expected.");
-                            output.Write(block, 0, count);
+                            uri = Https(new Uri(uri, response.Headers.Location).AbsoluteUri);
+                            continue;
                         }
-                        return output.ToArray();
+                        response.EnsureSuccessStatusCode();
+                        long? length = response.Content.Headers.ContentLength;
+                        if (length.HasValue && length.Value > maxSize)
+                            throw new InvalidDataException("The update download is larger than expected.");
+
+                        // .NET Framework 4.8 ConnectStream ignores CancellationToken during ReadAsync unless the socket is closed.
+                        using (timeout.Token.Register(() => { try { response.Dispose(); } catch (Exception) { } }))
+                        {
+                            try
+                            {
+                                using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                                using (var output = new MemoryStream())
+                                {
+                                    var block = new byte[16 * 1024];
+                                    int count;
+                                    while ((count = await input.ReadAsync(block, 0, block.Length, timeout.Token).ConfigureAwait(false)) != 0)
+                                    {
+                                        if (output.Length + count > maxSize)
+                                            throw new InvalidDataException("The update download is larger than expected.");
+                                        output.Write(block, 0, count);
+                                    }
+                                    return output.ToArray();
+                                }
+                            }
+                            catch (Exception error)
+                            {
+                                if (timeout.IsCancellationRequested)
+                                    throw new TaskCanceledException("The update download timed out.", error);
+                                throw;
+                            }
+                        }
                     }
                 }
             }
@@ -334,7 +349,7 @@ namespace StellarBladeCompanions
         {
             if (!IsOfficialFeed)
             {
-                var customBytes = await Download(manifestUrl, MaxManifest).ConfigureAwait(false);
+                var customBytes = await Download(manifestUrl, MaxManifest, 15).ConfigureAwait(false);
                 var customOffer = ParseOffer(Encoding.UTF8.GetString(customBytes), false, preferFullApp);
                 if (customOffer == null) throw new InvalidDataException("The update manifest is empty.");
                 customOffer.Validate();
@@ -347,7 +362,7 @@ namespace StellarBladeCompanions
                 {
                     try
                     {
-                        var mirrorBytes = await Download(FreshUrl(mirror), MaxManifest).ConfigureAwait(false);
+                        var mirrorBytes = await Download(FreshUrl(mirror), MaxManifest, 8).ConfigureAwait(false);
                         var candidate = ParseOffer(Encoding.UTF8.GetString(mirrorBytes), false, true);
                         if (candidate != null && (best == null || PackageStamp.CompareVersions(candidate.version, best.version) > 0))
                             best = candidate;
@@ -358,7 +373,7 @@ namespace StellarBladeCompanions
             }
             try
             {
-                var bytes = await Download(FreshUrl(manifestUrl), MaxManifest).ConfigureAwait(false);
+                var bytes = await Download(FreshUrl(manifestUrl), MaxManifest, 15).ConfigureAwait(false);
                 var official = ParseOffer(Encoding.UTF8.GetString(bytes), true, preferFullApp);
                 if (official != null)
                 {
@@ -391,7 +406,7 @@ namespace StellarBladeCompanions
                     try
                     {
                         var url = FreshUrl(mirror.Replace("latest.json", "versions.json"));
-                        var bytes = await Download(url, MaxManifest).ConfigureAwait(false);
+                        var bytes = await Download(url, MaxManifest, 8).ConfigureAwait(false);
                         var root = json.DeserializeObject(Encoding.UTF8.GetString(bytes)) as Dictionary<string, object>;
                         object listObj;
                         if (root == null || !root.TryGetValue("versions", out listObj)) continue;
@@ -409,7 +424,7 @@ namespace StellarBladeCompanions
                     }
                     catch (Exception) { }
                 }
-                var tagBytes = await Download(FreshUrl(OfficialReleases + "/tags/v" + targetVersion), MaxManifest).ConfigureAwait(false);
+                var tagBytes = await Download(FreshUrl(OfficialReleases + "/tags/v" + targetVersion), MaxManifest, 15).ConfigureAwait(false);
                 return ParseOffer(Encoding.UTF8.GetString(tagBytes), true, true);
             }
             var single = await Check(true).ConfigureAwait(false);

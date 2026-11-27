@@ -7,6 +7,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace StellarBladeCompanions
 {
@@ -39,7 +41,7 @@ namespace StellarBladeCompanions
                     }
                     added.Add(target);
                     if (Directory.Exists(source)) CopyTree(source, target);
-                    else File.Copy(source, target);
+                    else CopyFile(source, target, false);
                 }
                 var marker = Path.Combine(backup, "marking");
                 File.WriteAllText(marker, CompleteMarker);
@@ -98,20 +100,54 @@ namespace StellarBladeCompanions
                 if (rel.StartsWith(BackupPrefix, StringComparison.Ordinal)) continue;
                 var dest = Path.Combine(to, rel);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                File.Copy(file, dest, true);
+                CopyFile(file, dest, true);
             }
+        }
+
+        static void RetryIo(Action action)
+        {
+            const int attempts = 10;
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    action();
+                    return;
+                }
+                catch (IOException)
+                {
+                    if (attempt >= attempts) throw;
+                    Thread.Sleep(120);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    if (attempt >= attempts) throw;
+                    Thread.Sleep(120);
+                }
+            }
+        }
+
+        static void CopyFile(string from, string to, bool overwrite)
+        {
+            RetryIo(() => File.Copy(from, to, overwrite));
         }
 
         internal static void RemoveEntry(string path)
         {
-            if (Directory.Exists(path)) Directory.Delete(path, true);
-            else if (File.Exists(path)) File.Delete(path);
+            RetryIo(() =>
+            {
+                if (Directory.Exists(path)) Directory.Delete(path, true);
+                else if (File.Exists(path)) File.Delete(path);
+            });
         }
 
         static void MoveEntry(string from, string to)
         {
-            if (Directory.Exists(from)) Directory.Move(from, to);
-            else File.Move(from, to);
+            RetryIo(() =>
+            {
+                if (Directory.Exists(from)) Directory.Move(from, to);
+                else File.Move(from, to);
+            });
         }
     }
 
@@ -198,14 +234,16 @@ namespace StellarBladeCompanions
             if (String.IsNullOrEmpty(appFolder) || String.IsNullOrEmpty(dataFolder)) return;
             var currentVersion = ReadBundleVersion(appFolder);
             if (currentVersion == null) return;
-            if (FindLocal(appFolder, dataFolder, currentVersion) != null) return;
+            var trimmed = Path.GetFullPath(appFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (Discover(appFolder, dataFolder).Any(item => item.Version == currentVersion
+                && !String.Equals(item.Root, trimmed, StringComparison.OrdinalIgnoreCase))) return;
             var store = Path.Combine(dataFolder, "versions");
             Directory.CreateDirectory(store);
             var target = Path.Combine(store, Game.ModName + "-" + currentVersion);
             var stage = target + ".tmp-" + Guid.NewGuid().ToString("N");
             try
             {
-                AppSwap.CopyTree(Path.GetFullPath(appFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), stage);
+                AppSwap.CopyTree(trimmed, stage);
                 if (Directory.Exists(target)) Directory.Delete(target, true);
                 Directory.Move(stage, target);
             }
@@ -226,6 +264,7 @@ namespace StellarBladeCompanions
                 if (zip.Entries.Count > MaxBundleEntries)
                     throw new InvalidDataException("The release archive contains too many entries.");
                 long total = 0;
+                var buffer = new byte[16 * 1024];
                 foreach (var entry in zip.Entries)
                 {
                     var rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
@@ -239,14 +278,20 @@ namespace StellarBladeCompanions
                         Directory.CreateDirectory(dest);
                         continue;
                     }
-                    total += entry.Length;
-                    if (total > MaxBundleBytes)
+                    if (entry.Length > MaxBundleBytes || total + entry.Length > MaxBundleBytes)
                         throw new InvalidDataException("The expanded release archive is too large.");
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
                     using (var input = entry.Open())
                     using (var output = new FileStream(dest, FileMode.Create, FileAccess.Write))
                     {
-                        input.CopyTo(output);
+                        int read;
+                        while ((read = input.Read(buffer, 0, buffer.Length)) != 0)
+                        {
+                            total += read;
+                            if (total > MaxBundleBytes)
+                                throw new InvalidDataException("The expanded release archive is too large.");
+                            output.Write(buffer, 0, read);
+                        }
                     }
                 }
             }
@@ -260,6 +305,8 @@ namespace StellarBladeCompanions
 
         public static void TryUpdateDesktopShortcut(string currentExe, string targetFolder)
         {
+            object shell = null;
+            object shortcut = null;
             try
             {
                 var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -271,8 +318,8 @@ namespace StellarBladeCompanions
                 if (!File.Exists(targetExe)) return;
                 var shellType = Type.GetTypeFromProgID("WScript.Shell");
                 if (shellType == null) return;
-                var shell = Activator.CreateInstance(shellType);
-                var shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { link });
+                shell = Activator.CreateInstance(shellType);
+                shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { link });
                 if (shortcut == null) return;
                 var scType = shortcut.GetType();
                 var existing = scType.InvokeMember("TargetPath", BindingFlags.GetProperty, null, shortcut, null) as string;
@@ -286,6 +333,11 @@ namespace StellarBladeCompanions
                 scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
             }
             catch (Exception) { }
+            finally
+            {
+                if (shortcut != null && Marshal.IsComObject(shortcut)) Marshal.FinalReleaseComObject(shortcut);
+                if (shell != null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
+            }
         }
 
         public static void LaunchReplacement(string targetFolder, int waitPid)

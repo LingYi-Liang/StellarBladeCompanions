@@ -123,45 +123,9 @@ end
 
 function Actor.passThrough(object, other, on, state)
     local own = Actor.call(object, "K2_GetRootComponent")
-    local theirs = Actor.call(other, "K2_GetRootComponent")
-    if not Actor.valid(own) or not Actor.valid(theirs) then return nil, "pass_through_unavailable" end
     local flag = on == true
-    local first = Actor.invoke(own, "IgnoreActorWhenMoving", other, flag)
-    local second = Actor.invoke(theirs, "IgnoreActorWhenMoving", object, flag)
-    if not first or not second then return nil, "pass_through_failed" end
-    local ownParts = characterPrimitives(object, own)
-    local theirParts = characterPrimitives(other, theirs)
-    for i = 2, #ownParts do Actor.invoke(ownParts[i], "IgnoreActorWhenMoving", other, flag) end
-    for i = 2, #theirParts do Actor.invoke(theirParts[i], "IgnoreActorWhenMoving", object, flag) end
-    if flag then
-        if state and not state.flags then
-            local saved = {}
-            for _, field in ipairs(PASS_FLAGS) do
-                local current = Actor.get(object, field)
-                if type(current) == "boolean" then saved[field] = current end
-            end
-            state.flags = saved
-        end
-        for _, field in ipairs(PASS_FLAGS) do
-            pcall(function() object[field] = true end)
-        end
-        local eveChannel = Actor.call(theirs, "GetCollisionObjectType")
-        local ownChannel = Actor.call(own, "GetCollisionObjectType")
-        if type(eveChannel) == "number" and type(ownChannel) == "number" and eveChannel ~= ownChannel and eveChannel > 2 then
-            if state and not state.channels then
-                local saved = {}
-                for i, comp in ipairs(ownParts) do
-                    local resp = Actor.call(comp, "GetCollisionResponseToChannel", eveChannel)
-                    if type(resp) == "number" then saved[i] = resp end
-                end
-                state.channel = eveChannel
-                state.channels = saved
-            end
-            for _, comp in ipairs(ownParts) do
-                Actor.invoke(comp, "SetCollisionResponseToChannel", eveChannel, 0)
-            end
-        end
-    elseif state then
+    if not flag and state and Actor.valid(own) then
+        local ownParts = characterPrimitives(object, own)
         if state.flags then
             for field, original in pairs(state.flags) do
                 pcall(function() object[field] = original end)
@@ -176,6 +140,52 @@ function Actor.passThrough(object, other, on, state)
                 end
             end
             state.channel, state.channels = nil, nil
+        end
+        state.applied = nil
+    end
+    local theirs = Actor.call(other, "K2_GetRootComponent")
+    if not Actor.valid(own) or not Actor.valid(theirs) then
+        if not flag and Actor.valid(own) then return true end
+        return nil, "pass_through_unavailable"
+    end
+    local first = Actor.invoke(own, "IgnoreActorWhenMoving", other, flag)
+    local second = Actor.invoke(theirs, "IgnoreActorWhenMoving", object, flag)
+    if not first or not second then return nil, "pass_through_failed" end
+    local ownParts = characterPrimitives(object, own)
+    local theirParts = characterPrimitives(other, theirs)
+    for i = 2, #ownParts do Actor.invoke(ownParts[i], "IgnoreActorWhenMoving", other, flag) end
+    for i = 2, #theirParts do Actor.invoke(theirParts[i], "IgnoreActorWhenMoving", object, flag) end
+    if flag then
+        local needWrite = not state or not state.applied or Actor.get(object, PASS_FLAGS[1]) ~= true
+        if state and not state.flags then
+            local saved = {}
+            for _, field in ipairs(PASS_FLAGS) do
+                local current = Actor.get(object, field)
+                if type(current) == "boolean" then saved[field] = current end
+            end
+            state.flags = saved
+        end
+        if needWrite then
+            for _, field in ipairs(PASS_FLAGS) do
+                pcall(function() object[field] = true end)
+            end
+            local eveChannel = Actor.call(theirs, "GetCollisionObjectType")
+            local ownChannel = Actor.call(own, "GetCollisionObjectType")
+            if type(eveChannel) == "number" and type(ownChannel) == "number" and eveChannel ~= ownChannel and eveChannel > 2 then
+                if state and not state.channels then
+                    local saved = {}
+                    for i, comp in ipairs(ownParts) do
+                        local resp = Actor.call(comp, "GetCollisionResponseToChannel", eveChannel)
+                        if type(resp) == "number" then saved[i] = resp end
+                    end
+                    state.channel = eveChannel
+                    state.channels = saved
+                end
+                for _, comp in ipairs(ownParts) do
+                    Actor.invoke(comp, "SetCollisionResponseToChannel", eveChannel, 0)
+                end
+            end
+            if state then state.applied = true end
         end
     end
     return true
@@ -581,17 +591,28 @@ function Actor:frontPlacement(def, ctx)
     if not Actor.valid(self.navigation) then return nil end
     local ground = groundOf(self, ctx.pawn, eve)
     local forwardYaw = Actor.controlYaw(ctx.controller) or rot.Yaw
+    self.placementCursor = self.placementCursor or {}
+    local key = (def.characterRow or def.id) .. ":front"
+    local cursor = self.placementCursor[key]
+    local skip = cursor and Actor.distance2(cursor.eve, eve) < 100^2 and cursor.index or 0
     local tries = 0
     for _, radius in ipairs({420, 300, 560}) do
         for _, offset in ipairs({0, 25, -25}) do
             tries = tries + 1
-            local angle = math.rad(forwardYaw + offset)
-            local point, reason = candidate(self, ctx.pawn, ground,
-                ground.X + math.cos(angle) * radius, ground.Y + math.sin(angle) * radius)
-            if reason == "pending" then return nil, nil, tries, "pending" end
-            if point then return point, facing(point, eve), tries end
+            if tries > skip then
+                local angle = math.rad(forwardYaw + offset)
+                local point, reason = candidate(self, ctx.pawn, ground,
+                    ground.X + math.cos(angle) * radius, ground.Y + math.sin(angle) * radius)
+                if reason == "pending" then
+                    self.placementCursor[key] = {eve = eve, index = tries - 1}
+                    return nil, nil, tries, "pending"
+                end
+                self.placementCursor[key] = nil
+                if point then return point, facing(point, eve), tries end
+            end
         end
     end
+    self.placementCursor[key] = nil
     return self:placement(def, ctx, false)
 end
 
@@ -607,12 +628,16 @@ end
 local function spawnWatcher(self, path)
     local watcher = self.spawnWatchers[path]
     if not watcher then
+        if type(self.env.NotifyOnNewObject) ~= "function" then return nil end
+        -- NotifyOnNewObject is a void native hook that ignores unloaded Blueprint paths;
+        -- verify non-base Blueprint classes are loaded in memory before caching a watcher.
+        if path ~= "/Script/SB.SBCharacter" and type(self.env.StaticFindObject) == "function"
+            and not lookup(self.env, path) then return nil end
         -- UE4SS supplies no hook IDs for this API. Keep one dispatcher per class,
         -- using the same registry across soft reloads; a closed buffer ignores events.
-        watcher = {buffers = {}}
-        if type(self.env.NotifyOnNewObject) ~= "function" then return nil end
+        watcher = {buffers = {}, activeCount = 0}
         local registered, result = pcall(self.env.NotifyOnNewObject, path, function(object)
-            if not object then return end
+            if not object or (watcher.activeCount or 0) <= 0 then return end
             for buffer in pairs(watcher.buffers) do
                 if #buffer < 64 then buffer[#buffer + 1] = object else buffer.overflow = true end
             end
@@ -631,17 +656,20 @@ function Actor:watchSpawn(def, point)
     if not watcher then return nil end
     local buffer = {watcher = watcher}
     -- Pool reuse may reactivate a previously confirmed companion without firing
-    -- NotifyOnNewObject. Only re-check handles that are currently hidden or pooled away.
+    -- NotifyOnNewObject; Companions:claim filters active, hidden, and tagged handles.
     for _, previous in ipairs(watcher.known or {}) do
         if Actor.valid(previous) then
-            local pos = point and Actor.position(previous)
-            if Actor.hidden(previous) or not pos or Actor.distance2(pos, point) > 500^2 then
-                buffer[#buffer + 1] = previous
-            end
+            buffer[#buffer + 1] = previous
         end
     end
-    if watcher.buffers then watcher.buffers[buffer] = true
-    else watcher.buffer = buffer end -- dispatcher inherited from a 2.2.0 soft reload
+    if watcher.buffers then
+        if not watcher.buffers[buffer] then
+            watcher.buffers[buffer] = true
+            watcher.activeCount = (watcher.activeCount or 0) + 1
+        end
+    else
+        watcher.buffer = buffer -- dispatcher inherited from a 2.2.0 soft reload
+    end
     return buffer
 end
 
@@ -662,8 +690,14 @@ end
 function Actor:finishSpawn(def, buffer)
     local watcher = buffer and buffer.watcher or self.spawnWatchers[def.classPath]
     if watcher and buffer then
-        if watcher.buffers then watcher.buffers[buffer] = nil
-        elseif watcher.buffer == buffer then watcher.buffer = nil end
+        if watcher.buffers then
+            if watcher.buffers[buffer] then
+                watcher.buffers[buffer] = nil
+                watcher.activeCount = math.max(0, (watcher.activeCount or 1) - 1)
+            end
+        elseif watcher.buffer == buffer then
+            watcher.buffer = nil
+        end
     end
 end
 
@@ -684,30 +718,47 @@ function Actor:request(def, ctx, point, rot)
     return called and result ~= false
 end
 
-function Actor.hasStoryTag(object)
+function Actor.inspectTags(object)
     local tags = Actor.get(object, "Tags")
-    if not tags then return false end
-    local ok, story = pcall(function()
+    if not tags then return nil, false end
+    if type(tags) ~= "table" and type(tags.IsValid) == "function" and not Actor.valid(tags) then
+        return nil, false
+    end
+    local ok, foundUid, hasStory = pcall(function()
+        local uid, story = nil, false
         local count = type(tags.GetArrayNum) == "function" and tags:GetArrayNum() or #tags
         for i = 1, count do
             local tag = tags[i]:ToString()
-            if tag ~= "" and tag ~= "None" and tag:sub(1, #Actor.tagPrefix) ~= Actor.tagPrefix then
-                local lower = tag:lower()
-                if tag == "N_Tachy" or lower == "plot" or lower == "originalstory"
-                    or lower:sub(1, 5) == "story" or lower:sub(1, 5) == "quest"
-                    or lower:sub(1, 8) == "cutscene" or lower:sub(1, 8) == "levelseq" then
-                    return true
+            if tag ~= "" and tag ~= "None" then
+                if tag:sub(1, #Actor.tagPrefix) == Actor.tagPrefix then
+                    if not uid then
+                        local parsed = tag:sub(#Actor.tagPrefix + 1)
+                        if parsed:match("^[%w_%-]+$") then uid = parsed end
+                    end
+                elseif not story then
+                    local lower = tag:lower()
+                    if tag == "N_Tachy" or lower == "plot" or lower == "originalstory"
+                        or lower:sub(1, 5) == "story" or lower:sub(1, 5) == "quest"
+                        or lower:sub(1, 8) == "cutscene" or lower:sub(1, 8) == "levelseq" then
+                        story = true
+                    end
                 end
             end
         end
-        return false
+        return uid, story
     end)
-    return ok and story == true
+    if ok then return foundUid, hasStory == true end
+    return nil, false
+end
+
+function Actor.hasStoryTag(object)
+    local _, story = Actor.inspectTags(object)
+    return story
 end
 Actor.hasForeignTag = Actor.hasStoryTag
 
 function Actor.matchesCharacter(object, def, stances, checkStance)
-    if Actor.hasStoryTag(object) then return false end
+    if not Actor.valid(object) or Actor.hasStoryTag(object) then return false end
     local ok, matched = pcall(function()
         local info = object.BroadcastSpawnInfo
         local id = info and info.CharacterDataId
@@ -725,19 +776,8 @@ function Actor.matchesCharacter(object, def, stances, checkStance)
 end
 
 function Actor.taggedUid(object)
-    local tags = Actor.get(object, "Tags")
-    if not tags then return nil end
-    local ok, found = pcall(function()
-        local count = type(tags.GetArrayNum) == "function" and tags:GetArrayNum() or #tags
-        for i = 1, count do
-            local tag = tags[i]:ToString()
-            if tag:sub(1, #Actor.tagPrefix) == Actor.tagPrefix then
-                local uid = tag:sub(#Actor.tagPrefix + 1)
-                if uid:match("^[%w_%-]+$") then return uid end
-            end
-        end
-    end)
-    if ok then return found end
+    local uid = Actor.inspectTags(object)
+    return uid
 end
 
 function Actor.tribe(object)
@@ -799,56 +839,75 @@ function Actor.destroy(object)
     return ok and result ~= false
 end
 
--- CH_M_NA_961.uasset (build 26123051) isolates Boss Scarlet's bamboo hat and fur trim into
--- dedicated material slots (slot names "Hongryeon_03" -> MI_CH_M_NA_961_03, "fur" -> MI_CH_M_NA_961_Fur)
--- separate from her full hair rig ("HR" -> MI_CH_M_NA_961_Hair). Default off; live appearance awaits in-game check.
-local SCARLET_HAT_SLOTS = {"Hongryeon_03", "fur", "MI_CH_M_NA_961_03", "MI_CH_M_NA_961_Fur"}
-local SCARLET_HAT_MATERIALS = {MI_CH_M_NA_961_03 = true, MI_CH_M_NA_961_Fur = true}
+-- CH_M_NA_961.uasset (build 26123051) FSkeletalMaterial layout:
+--   [0] Hongryeon_01             -> MI_CH_M_NA_961_01   (inner bodysuit & scabbard, 0 hat bones)
+--   [1] Basebody                 -> MI_CH_M_NA_961_Skin (body skin, 0 hat bones)
+--   [2] Hongryeon_03             -> MI_CH_M_NA_961_03   (outer coat, sleeves & boots, 0 hat bones)
+--   [3] fur                      -> MI_CH_M_NA_961_Fur  (hat fur trim, 18/18 hat bones)
+--   [4] CH_P_EVE_Hongryeon_01_02 -> MI_CH_M_NA_961_02   (bamboo hat & chin straps, 30/31 hat bones)
+--   [5] HR                       -> MI_CH_M_NA_961_Hair (full hair rig, 0 hat bones)
+local SCARLET_HAT_SLOTS = {"CH_P_EVE_Hongryeon_01_02", "fur", "MI_CH_M_NA_961_02", "MI_CH_M_NA_961_Fur"}
+local SCARLET_HAT_MATERIALS = {MI_CH_M_NA_961_02 = true, MI_CH_M_NA_961_Fur = true}
+local SCARLET_COAT_SLOTS = {"Hongryeon_03", "MI_CH_M_NA_961_03"}
+local SCARLET_COAT_MATERIALS = {MI_CH_M_NA_961_03 = true}
+
+local function resolveMaterialSlots(mesh, env, slotNames, materialSet)
+    local slots, seen = {}, {}
+    if env and type(env.FName) == "function" then
+        for _, slotName in ipairs(slotNames) do
+            local ok, fname = pcall(env.FName, slotName)
+            local idx = ok and fname and Actor.call(mesh, "GetMaterialIndex", fname)
+            if type(idx) == "number" and idx >= 0 and not seen[idx] then
+                seen[idx] = true
+                slots[#slots + 1] = idx
+            end
+        end
+    end
+    if #slots == 0 then
+        local count = Actor.call(mesh, "GetNumMaterials")
+        if type(count) == "number" and count > 0 and count <= 32 then
+            for idx = 0, count - 1 do
+                local mat = Actor.call(mesh, "GetMaterial", idx)
+                local matName = mat and Actor.call(mat, "GetFName")
+                if type(matName) ~= "string" and matName ~= nil then
+                    local ok, text = pcall(invoke, matName, "ToString")
+                    matName = ok and text or nil
+                end
+                if type(matName) == "string" and materialSet[matName] and not seen[idx] then
+                    seen[idx] = true
+                    slots[#slots + 1] = idx
+                end
+            end
+        end
+    end
+    return slots
+end
 
 function Actor.setScarletHatHidden(object, hidden, env, state)
     local hide = hidden == true
     if not hide and (not state or not state.hidden) then return true end
     local mesh = Actor.get(object, "Mesh") or Actor.call(object, "GetSBSkeletalMeshComponent", 0)
     if not Actor.valid(mesh) then return true, "mesh_unavailable" end
+    local lods = Actor.call(mesh, "GetNumLODs")
+    if type(lods) ~= "number" or lods < 1 then lods = 1 elseif lods > 8 then lods = 8 end
+    if hide and (not state or not state.coatRepaired) then
+        local coatSlots = resolveMaterialSlots(mesh, env, SCARLET_COAT_SLOTS, SCARLET_COAT_MATERIALS)
+        for _, coatIdx in ipairs(coatSlots) do
+            for lod = 0, lods - 1 do
+                Actor.invoke(mesh, "ShowMaterialSection", coatIdx, -1, true, lod)
+            end
+        end
+        if state then state.coatRepaired = true end
+    end
     local slots = state and state.slots
     if not slots then
-        slots = {}
-        local seen = {}
-        if env and type(env.FName) == "function" then
-            for _, slotName in ipairs(SCARLET_HAT_SLOTS) do
-                local ok, fname = pcall(env.FName, slotName)
-                local idx = ok and fname and Actor.call(mesh, "GetMaterialIndex", fname)
-                if type(idx) == "number" and idx >= 0 and not seen[idx] then
-                    seen[idx] = true
-                    slots[#slots + 1] = idx
-                end
-            end
-        end
-        if #slots == 0 then
-            local count = Actor.call(mesh, "GetNumMaterials")
-            if type(count) == "number" and count > 0 and count <= 32 then
-                for idx = 0, count - 1 do
-                    local mat = Actor.call(mesh, "GetMaterial", idx)
-                    local matName = mat and Actor.call(mat, "GetFName")
-                    if type(matName) ~= "string" and matName ~= nil then
-                        local ok, text = pcall(invoke, matName, "ToString")
-                        matName = ok and text or nil
-                    end
-                    if type(matName) == "string" and SCARLET_HAT_MATERIALS[matName] and not seen[idx] then
-                        seen[idx] = true
-                        slots[#slots + 1] = idx
-                    end
-                end
-            end
-        end
+        slots = resolveMaterialSlots(mesh, env, SCARLET_HAT_SLOTS, SCARLET_HAT_MATERIALS)
         if state then state.slots = slots end
     end
     if #slots == 0 then
         if state then state.hidden = false end
         return true, "hat_slots_absent"
     end
-    local lods = Actor.call(mesh, "GetNumLODs")
-    if type(lods) ~= "number" or lods < 1 then lods = 1 elseif lods > 8 then lods = 8 end
     for _, matIdx in ipairs(slots) do
         for lod = 0, lods - 1 do
             -- Pass SectionIndex = -1 so LODMaterialMap on lower LODs never overwrites MaterialID.

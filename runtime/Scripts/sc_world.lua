@@ -230,6 +230,7 @@ function World:get()
         self.context, self.scene = nil, nil
         self.cachedState = "none"
         self.nextResolve = now
+        self.nextController = math.max(self.nextController, now + RESOLVE_INTERVAL)
         self.reason = "map_changed"
     end
 

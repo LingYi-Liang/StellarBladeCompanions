@@ -202,6 +202,15 @@ static class DesktopChecks
             VersionArchive.ArchiveCurrent(standalone, dataDir);
             Check(VersionArchive.FindLocal(standalone, dataDir, "2.3.2") != null, "archive standalone install before swap");
 
+            // Even when the user's folder is itself named StellarCompanions-2.3.3 (no other sibling copies),
+            // ArchiveCurrent must copy it into dataDir\versions before an in-place AppSwap overwrites it.
+            var singleNamed = Path.Combine(sandbox, "single-folder", "StellarCompanions-2.3.3");
+            var singleData = Path.Combine(sandbox, "single-data");
+            FullBundle(singleNamed, "2.3.3");
+            VersionArchive.ArchiveCurrent(singleNamed, singleData);
+            Check(Directory.Exists(Path.Combine(singleData, "versions", "StellarCompanions-2.3.3")),
+                "ArchiveCurrent must not self-match the active StellarCompanions-x.y.z folder");
+
             byte[] zipBytes;
             using (var ms = new MemoryStream())
             {

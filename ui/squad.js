@@ -348,21 +348,26 @@
       const awaiting = {waiting: true, field, value, session: snap.status?.session};
       pending.set(id, awaiting);
       render();
-      const result = await api.command(cmd, {id}, {
-        success: receipt => hold ? heldMessage(unit, receipt.data?.holding ?? value) :
-          cmd === "summon" ? t(`${name(unit)}已召唤`, `${name(unit)} summoned.`) :
-            t(`${name(unit)}已离队`, `${name(unit)} dismissed.`),
-      });
-      awaiting.waiting = false;
-      if (hold && typeof result.data?.holding === "boolean") awaiting.value = result.data.holding;
-      if (!result.ok) pending.delete(id);
-      else setTimeout(() => {
-        if (pending.get(id) === awaiting) {
-          pending.delete(id);
-          render();
-        }
-      }, 1200);
-      render();
+      try {
+        const result = await api.command(cmd, {id}, {
+          success: receipt => hold ? heldMessage(unit, receipt.data?.holding ?? value) :
+            cmd === "summon" ? t(`${name(unit)}已召唤`, `${name(unit)} summoned.`) :
+              t(`${name(unit)}已离队`, `${name(unit)} dismissed.`),
+        });
+        awaiting.waiting = false;
+        if (hold && typeof result.data?.holding === "boolean") awaiting.value = result.data.holding;
+        if (!result.ok) pending.delete(id);
+        else setTimeout(() => {
+          if (pending.get(id) === awaiting) {
+            pending.delete(id);
+            render();
+          }
+        }, 1200);
+      } catch {
+        pending.delete(id);
+      } finally {
+        render();
+      }
     }
 
     function heldMessage(unit, holding) {
@@ -385,9 +390,12 @@
         dismiss_all: () => t("小队已解散", "Squad dismissed."),
         hold: receipt => heldMessage(null, receipt.data?.holding ?? holding),
       };
-      await api.command(cmd, {}, {success: success[cmd], batch: true});
-      batchPending = false;
-      render();
+      try {
+        await api.command(cmd, {}, {success: success[cmd], batch: true});
+      } finally {
+        batchPending = false;
+        render();
+      }
     }
 
     async function refreshAppearance(id) {
@@ -424,6 +432,12 @@
       if (!target) return;
       const id = selected;
       if (target.matches(".reset")) {
+        for (const [slot, timer] of sliderSaves) {
+          if (slot.startsWith(`${id}|`)) {
+            clearTimeout(timer);
+            sliderSaves.delete(slot);
+          }
+        }
         scenes[id] = "daily";
         void api.saveConfig(config => { config.companions[id] = window.SCConfig.companion(id); });
       } else if (target.matches("[data-scene]")) {

@@ -77,6 +77,9 @@ namespace StellarBladeCompanions
         {
             "guest", "guest_2", "guest_3", "guest_4", "guest_5", "guest_6"
         };
+        static readonly object GuestCacheLock = new object();
+        static readonly Dictionary<string, HashSet<string>> GuestRowsCache =
+            new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         readonly string root;
         readonly HashSet<string> guestRows;
@@ -225,12 +228,18 @@ namespace StellarBladeCompanions
             return new RuntimeBridgeState(snapshot, text);
         }
 
-        public async Task<RuntimeResult> SendAsync(string cmd, object args)
+        public Task<RuntimeResult> SendAsync(string cmd, object args)
         {
             Dictionary<string, object> arguments;
-            if (!ValidateCommand(cmd, args, out arguments)) return new RuntimeResult(false, "invalid_request");
-            arguments = new Dictionary<string, object>(arguments, StringComparer.Ordinal);
+            if (!ValidateCommand(cmd, args, out arguments))
+                return Task.FromResult(new RuntimeResult(false, "invalid_request"));
+            var copiedArgs = new Dictionary<string, object>(arguments, StringComparer.Ordinal);
             CancellationToken cancel = shutdown.Token;
+            return Task.Run(() => SendCoreAsync(cmd, copiedArgs, cancel));
+        }
+
+        async Task<RuntimeResult> SendCoreAsync(string cmd, Dictionary<string, object> arguments, CancellationToken cancel)
+        {
             var submitted = ReadState(root, DateTimeOffset.UtcNow);
             if (!submitted.connected || cancel.IsCancellationRequested) return new RuntimeResult(false, "offline");
 
@@ -303,6 +312,20 @@ namespace StellarBladeCompanions
         {
             const string prefix = "window.SCCodexData = ";
             var rows = new HashSet<string>(StringComparer.Ordinal);
+            if (String.IsNullOrEmpty(path) || !File.Exists(path)) return rows;
+            string cacheKey = null;
+            try
+            {
+                string fullPath = Path.GetFullPath(path);
+                cacheKey = fullPath + "|" + File.GetLastWriteTimeUtc(fullPath).Ticks.ToString(CultureInfo.InvariantCulture);
+                lock (GuestCacheLock)
+                {
+                    HashSet<string> cached;
+                    if (GuestRowsCache.TryGetValue(cacheKey, out cached)) return cached;
+                }
+            }
+            catch (Exception) { cacheKey = null; }
+
             var script = ReadFile(path, CodexLimit);
             if (script == null) return rows;
             script = script.Trim();
@@ -323,6 +346,10 @@ namespace StellarBladeCompanions
                     var row = item == null ? null : Value(item, "row") as string;
                     if (!String.IsNullOrEmpty(row)) rows.Add(row);
                 }
+            }
+            if (cacheKey != null && rows.Count > 0)
+            {
+                lock (GuestCacheLock) GuestRowsCache[cacheKey] = rows;
             }
             return rows;
         }

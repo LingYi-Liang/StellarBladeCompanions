@@ -1337,17 +1337,17 @@ do
     assert(f.manager.entries.guest.actor ~= nil and f.manager.entries.guest.actor ~= mannActor)
 end
 
--- Scarlet bamboo hat toggle (Hongryeon_03 + fur slots via ShowMaterialSection with SectionIndex = -1,
--- material-name fallback, live config toggle, pool restoration before destroy) and refresh_appearance.
+-- Scarlet bamboo hat toggle (CH_P_EVE_Hongryeon_01_02 + fur slots via ShowMaterialSection with SectionIndex = -1,
+-- coat repair on Hongryeon_03, material-name fallback, live config toggle, pool restoration) and refresh_appearance.
 do
     local f = fixture()
     local sectionCalls = {}
     local slotMap = {
         Hongryeon_01 = 0,
-        CH_P_EVE_Hongryeon_01_02 = 1,
-        Basebody = 2,
+        Basebody = 1,
+        Hongryeon_03 = 2,
         fur = 3,
-        Hongryeon_03 = 4,
+        CH_P_EVE_Hongryeon_01_02 = 4,
         HR = 5,
     }
     local function attachScarletMesh(actor, useMaterialFallback)
@@ -1361,10 +1361,10 @@ do
             GetMaterial = function(_, idx)
                 local names = {
                     [0] = "MI_CH_M_NA_961_01",
-                    [1] = "MI_CH_M_NA_961_02",
-                    [2] = "MI_CH_M_NA_961_Body",
+                    [1] = "MI_CH_M_NA_961_Skin",
+                    [2] = "MI_CH_M_NA_961_03",
                     [3] = "MI_CH_M_NA_961_Fur",
-                    [4] = "MI_CH_M_NA_961_03",
+                    [4] = "MI_CH_M_NA_961_02",
                     [5] = "MI_CH_M_NA_961_Hair",
                 }
                 return valid{GetFName = function() return fname(names[idx]) end}
@@ -1411,17 +1411,21 @@ do
     local firstScarlet = f.manager.entries.scarlet.actor
     assert(#sectionCalls == 0, "default hide_hat=false must not touch mesh sections")
 
-    -- Live toggle hide_hat = true hides only Hongryeon_03 (4) and fur (3) across LOD 0..2 with SectionIndex = -1.
+    -- Live toggle hide_hat = true repairs Hongryeon_03 (2, show=true) and hides only CH_P_EVE_Hongryeon_01_02 (4) and fur (3).
     f.manager:configure(Config.parse('{"companions":{"scarlet":{"hide_hat":true}}}'))
-    assert(#sectionCalls == 6)
-    for _, call in ipairs(sectionCalls) do
+    assert(#sectionCalls == 9)
+    for i = 1, 3 do
+        assert(sectionCalls[i].mat == 2 and sectionCalls[i].sec == -1 and sectionCalls[i].show == true)
+    end
+    for i = 4, 9 do
+        local call = sectionCalls[i]
         assert((call.mat == 4 or call.mat == 3) and call.sec == -1 and call.show == false and call.lod >= 0 and call.lod <= 2)
     end
 
-    -- Live toggle hide_hat = false immediately shows both slots again.
+    -- Live toggle hide_hat = false immediately shows both hat slots again without re-touching Hongryeon_03.
     f.manager:configure(Config.parse('{"companions":{"scarlet":{"hide_hat":false}}}'))
-    assert(#sectionCalls == 12)
-    for i = 7, 12 do
+    assert(#sectionCalls == 15)
+    for i = 10, 15 do
         assert(sectionCalls[i].show == true and sectionCalls[i].sec == -1)
     end
 
@@ -1459,6 +1463,73 @@ do
     assert(refreshedAll.refreshed == 2 and secondScarlet.destroyed and firstGuest.destroyed)
     assert(f.manager.entries.scarlet.actor ~= secondScarlet and f.manager.entries.scarlet.holding == true)
     assert(f.manager.entries.guest.actor ~= nil and f.manager.entries.guest.actor ~= firstGuest)
+
+    -- If refresh_appearance fails mid-way (e.g. EVE jumps off ground right after dismissal),
+    -- squad membership is preserved and auto-recovery re-summons Scarlet once grounded again.
+    f.grounded = false
+    local failedRefresh = f:issue("refresh_appearance", {id = "scarlet"})
+    f:tick(2700)
+    expect(false, "not_grounded", failedRefresh())
+    assert(f.manager.active.scarlet == true and f.manager.entries.scarlet.state == "lost")
+    f.grounded = true
+    for step = 4800, 5600, 100 do f:tick(step) end
+    assert(f.manager.entries.scarlet.actor ~= nil
+        and (f.manager.entries.scarlet.state == "following" or f.manager.entries.scarlet.state == "idle"))
+end
+
+-- Target veto transitions directly from native to passive in one install (no native -> assist -> passive bounce),
+-- and un-destroyable cleanup / dead movement speed restores expire after 5 retries so slots never stay busy forever.
+do
+    local f = fixture()
+    local btPath = "/Game/GameDesign/Combat/BehaviorTree/Monster/M_Scarlet_AI"
+    f.rows[roster.scarlet.characterRow].BehaviorTreeRes = fname(btPath)
+    f.treeAssets[btPath .. ".M_Scarlet_AI"] = valid{}
+    f.manager:configure(Config.parse('{"default_stance":"assist"}'))
+    f:tick(0)
+    local sum = f:issue("summon", {id = "scarlet"})
+    f:tick(10)
+    f:tick(420)
+    expect(true, "ok", sum())
+    local scarletEntry = f.manager.entries.scarlet
+    local scarletActor = scarletEntry.actor
+    local distantFoe = f:add("M_Mann", {X = 4500, Y = 2000, Z = 40}, {tribe = "Monster", suppressNotification = true})
+    distantFoe.GetActorBottomLocation = function(self) return self.pos end
+    scarletActor.GetActorBottomLocation = function(self) return self.pos end
+    f.ctx.pawn.GetActorBottomLocation = function() return {X = 1000, Y = 2000, Z = 40} end
+    scarletActor.GetController = function()
+        return valid{GetMoveStatus = function() return 0 end, StopMovement = function() end, LineOfSightTo = function() return true end}
+    end
+    -- Engage at 15m first (installs native), then foe blinks to 35m (>30m battle leash): must install passive once, not assist then passive.
+    distantFoe.pos = {X = 2500, Y = 2000, Z = 40}
+    scarletActor.GetLockOnTargetCharacter = function() return distantFoe end
+    f:tick(1000)
+    assert(scarletEntry.installed == "native")
+    local countBeforeVeto = #installs
+    distantFoe.pos = {X = 4500, Y = 2000, Z = 40}
+    f:tick(1600)
+    assert(scarletEntry.installed == "passive" and #installs == countBeforeVeto + 1,
+        "target veto must switch directly to passive without an intermediate assist install")
+    f:tick(1900)
+    f:tick(2800)
+    assert(scarletEntry.installed == "passive" and #installs == countBeforeVeto + 1,
+        "veto cooldown prevents immediate passive <-> assist thrashing on the same distant target")
+
+    -- Bounded cleanup retries release a permanently un-destroyable actor after 5 attempts instead of staying busy forever.
+    local f2 = fixture()
+    f2:tick(0)
+    f2.request = function(id, point) f2:add(id, point, {rejectDestroy = true, treeError = "bad graph"}) end
+    local badSummon = f2:issue("summon", {id = "raven"})
+    f2:tick(10)
+    f2:tick(420)
+    expect(false, "tree_failed", badSummon())
+    assert(next(f2.manager.cleanup) ~= nil)
+    for step = 2500, 11000, 2000 do f2:tick(step) end
+    assert(next(f2.manager.cleanup) == nil, "cleanup must abandon un-destroyable actor after 5 retries")
+    f2.request = nil
+    local retryRaven = f2:issue("summon", {id = "raven"})
+    f2:tick(11100)
+    f2:tick(11600)
+    expect(true, "ok", retryRaven())
 end
 
 print("companion commands ok")

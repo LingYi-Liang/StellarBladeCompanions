@@ -286,7 +286,12 @@ namespace StellarBladeCompanions
                 TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             var size = new Size(Math.Min(measured.Width + 2 * pad, bounds.Width - 2 * pad), WindowPlacement.Scale(34, dpi));
             Bounds = Position(bounds, size, dpi);
-            using (var outline = Capsule(new Rectangle(0, 0, Width, Height))) Region = new Region(outline);
+            using (var outline = Capsule(new Rectangle(0, 0, Width, Height)))
+            {
+                var prior = Region;
+                Region = new Region(outline);
+                if (prior != null) prior.Dispose();
+            }
         }
 
         static Font CreateNoticeFont(int pixels)
@@ -327,6 +332,7 @@ namespace StellarBladeCompanions
             {
                 timer.Dispose();
                 if (noticeFont != null) noticeFont.Dispose();
+                if (Region != null) { Region.Dispose(); Region = null; }
             }
             base.Dispose(disposing);
         }

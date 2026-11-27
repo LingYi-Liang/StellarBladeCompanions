@@ -1,5 +1,21 @@
 # 更新记录 / Changelog
 
+## 2.3.4（2026-11-28）
+
+### 中文
+
+- **修正红莲「摘下斗笠」槽位**：精准隐藏斗笠本体与帽檐毛领，完整保留红莲的长发、外衣披肩、袖口与长靴；热重载或更新后自动恢复此前被隐藏的外衣部分。
+- **全链路防卡顿与性能优化**：消除游戏换图、首次召唤未预载形态与近距池复用时的瞬时扫描开销，错峰刷新多同伴穿透并缓存已审核招式表；桌面助手将进程检测、版本扫描与命令读写全部移出界面线程，图鉴单批加载提升至 36 张，全程零卡顿。
+- **战斗索敌与回退稳定性修复**：修复中距离索敌导致同伴战斗模式反复切换与频繁传送的问题；为移速恢复与清理加上重试上限，根除极端情况下的槽位永久忙碌；修复空中刷新外观丢失入队状态，以及回退旧版本后重启助手被自动覆盖的问题。
+
+### English
+
+- **Accurate Scarlet Hat Hiding**: Fixed Scarlet's hat slot mapping so only her bamboo hat and fur trim are hidden while keeping her full hair, coat, sleeves, and boots intact, automatically restoring any previously hidden coat sections.
+- **Zero-Hitch Runtime & Assistant Performance**: Eliminated map-transition, first-summon, and close-range pool-reuse scans in game, staggered multi-companion collision refreshes, moved all desktop process/archive/file I/O off the UI thread, and raised Codex batch rendering to 36 cards.
+- **Combat Leash & Rollback Reliability**: Fixed mid-range enemy locks causing repeated combat mode switching and warps, bounded cleanup/speed retries so companion slots never stay busy, preserved squad membership when appearance refresh fails mid-air, and prevented auto-sync from overwriting intentional version rollbacks.
+
+---
+
 ## 2.3.3（2026-11-28）
 
 ### 中文

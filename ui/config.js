@@ -25,7 +25,7 @@
     // An older config may already use the new default for another action.
     if (keys.hold_all === undefined) {
       const used = new Set(Object.values(keys).map(key => String(key).toLowerCase()).filter(key => key !== "none"));
-      keys.hold_all = holdKeys[device].find(key => !used.has(key.toLowerCase()));
+      keys.hold_all = holdKeys[device].find(key => !used.has(key.toLowerCase())) ?? "None";
     }
     return keys;
   }

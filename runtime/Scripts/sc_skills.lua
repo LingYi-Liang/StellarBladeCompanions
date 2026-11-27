@@ -249,10 +249,17 @@ function Skills:prepare(def)
     local ok, result = pcall(self.advance, self, self.task)
     if not ok then
         self.task = nil
+        self.failures = self.failures or {}
+        local count = (self.failures[key] or 0) + 1
+        self.failures[key] = count
         if self.log then self.log:write("skill-audit:" .. def.id, "Skill audit disabled " .. def.id .. ": " .. tostring(result)) end
+        if count < 2 then return nil end
         return {}
     end
-    if result then self.task = nil end
+    if result then
+        self.task = nil
+        if self.failures then self.failures[key] = nil end
+    end
     return result
 end
 

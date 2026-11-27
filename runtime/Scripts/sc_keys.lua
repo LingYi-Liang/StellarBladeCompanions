@@ -101,13 +101,17 @@ function Keys:tick(now, controller, playable)
 
     local continuous = self.controller == controller
     self.controller = controller
-    poll(self, now, controller, self.bindings.keyboard, continuous)
-    local wasHeld = self.modifier.held
-    self.modifier.held = readKey(self.env, controller, self.modifier)
-    -- Sample buttons only while the modifier is held. The first sample
-    -- primes edges, so a button held before the modifier cannot fire.
-    if self.modifier.held then
-        poll(self, now, controller, self.bindings.gamepad, continuous and wasHeld == true)
+    if #self.bindings.keyboard > 0 then
+        poll(self, now, controller, self.bindings.keyboard, continuous)
+    end
+    if self.modifier and #self.bindings.gamepad > 0 then
+        local wasHeld = self.modifier.held
+        self.modifier.held = readKey(self.env, controller, self.modifier)
+        -- Sample buttons only while the modifier is held. The first sample
+        -- primes edges, so a button held before the modifier cannot fire.
+        if self.modifier.held then
+            poll(self, now, controller, self.bindings.gamepad, continuous and wasHeld == true)
+        end
     end
 end
 
