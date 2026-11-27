@@ -1,6 +1,6 @@
 -- UE4SS entry point. Locate the deployment root and wire the game-thread phases.
 local BUILD_FLAVOR = "dev"
-local BUILD_VERSION = "2.2.0"
+local BUILD_VERSION = "2.3.2"
 
 for name in pairs(package.loaded) do
     if type(name) == "string" and name:sub(1, 3) == "sc_" then package.loaded[name] = nil end
@@ -123,10 +123,12 @@ loop:pump("world", function()
 end)
 loop:pump("companions", function()
     companions:pump(ctx, lastState, bridgeWrite)
-    local status, events, guest = companions:status()
+    local status, events, guest, worldSpawns, guests = companions:status(true)
     if status then
         bridge:setSection("companions", status)
         bridge:setSection("guest", guest)
+        bridge:setSection("guests", guests)
+        bridge:setSection("worldSpawns", worldSpawns)
     end
     if events then bridge:setSection("events", events) end
     publishFeatures()
@@ -134,7 +136,10 @@ end)
 loop:pump("bridge", function() bridge:pump(ctx, bridgeWrite) end)
 if lab then loop:pump("lab", function() lab:pump(takeWrite) end) end
 
+local lastKeyPoll = -math.huge
 loop:frame(function(now)
+    if now - lastKeyPoll < 0.015 then return end
+    lastKeyPoll = now
     keys:tick(now, ctx and ctx.controller, lastState == "playable" and not world.mapChanged)
 end, {name = "keys"})
 world:watchMaps(loop)

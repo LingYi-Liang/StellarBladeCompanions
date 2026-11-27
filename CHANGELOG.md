@@ -1,21 +1,34 @@
-# 更新记录
+# 更新记录 / Changelog
+
+## 2.3.2（2026-11-28）
+
+### 中文
+
+- **全形态同伴参战**：渡鸦（人形 / Boss / 兽形）、迅驰（人形 / 感染体）、红莲（Boss，需联动 DLC）全部支持完整招式连段、突进与原版高欲望 AI 助战；修复高空跳劈与突进招式被误判为跨楼层而打断连招的问题。
+- **全单位图鉴与多角色并存**：图鉴扩展至 **605 个单位**（涵盖人物、怪物、Boss、训练假体与无人机/宠物变体），支持三种召唤模式——**友方助战**（最多 6 名共存，可单独切换参战 / 只跟随或解散）、**召唤为敌人**、**野生原生**（最多 12 名共存），并提供一键清理。
+- **战斗积极度与智能防脱缰**：新增受击即刻反击与近敌主动交战；战斗活动范围扩展至 26–28 米，超出边界自动快速收拢归队，既不中途发呆，也不会追怪跑丢。
+- **丝滑穿透与防卡位**：修复同伴可穿透开关，伊芙与所有友方同伴之间均可顺畅穿过，狭窄通道与围攻时不挡路、不互卡。
+- **营地休息与存档恢复**：在补给营地休息起身、快速旅行或换图后自动恢复在场小队与友方图鉴同伴；正常战斗倒下则按设置的复活开关与倒计时处理。
+- **全操作自定义热键**：支持全部 11 项键盘热键与手柄组合键录制（含全体召唤、全体解散、切换战斗指令、切换同伴穿透、再次召唤图鉴角色、清理召唤物），任意键位均可单独清除。
+- **性能与自动更新优化**：缓存原生行为树与数据表引用，消除召唤时的帧尖峰；优化状态同步写盘与高帧率轮询开销；桌面助手支持连接官方 GitHub Releases 一键检查更新与回退，更新助手包后打开即可自动同步新版 MOD。
+
+### English
+
+- **Full Combat Across All Forms**: Raven (Human / Boss / Beast), Tachy (Human / Infected), and Scarlet (Boss, DLC) all feature full combo chains, gap-closers, and optional high-aggression vanilla Boss AI, with seamless aerial combo handling across elevation changes.
+- **Expanded 605-Unit Codex & Multi-Summon**: Browse and search **605 units** across characters, Naytibas, Bosses, and companions. Summon up to **6 concurrent friendly guests** (each with independent Fight / Follow-only & Dismiss controls) plus up to **12 Enemy or Wild spawns**, with one-click cleanup.
+- **Responsive Retaliation & Smart Leashing**: Companions immediately retaliate when struck and stay aggressive within a 26–28m combat arena around EVE before cleanly regrouping—no mid-combo stalling and no wandering off across the map.
+- **True Walk-Through Collision**: Restored reliable pass-through between EVE and all friendly companions so allies never block doorways, cameras, or lunges.
+- **Supply Camp & Map Persistence**: Resting at Supply Camps, fast traveling, or changing maps automatically restores active squad members and friendly Codex guests, while combat defeats respect your revival settings.
+- **11 Customizable Keyboard & Controller Hotkeys**: Rebind or clear any shortcut—including Summon All, Dismiss All, Cycle Stance, Toggle Walk-Through, Repeat Last Codex Summon, and Clear Codex Summons.
+- **Zero-Hitch Performance & GitHub Auto-Updates**: Cached behavior trees and data tables eliminate summon hitches, throttled disk sync keeps frametimes flat at high refresh rates, and the desktop assistant checks GitHub Releases for verified one-click updates and rollbacks.
+
+---
 
 ## 2.2.0（2026-11-27）
 
-- 性能：消除每 30 秒一次、约 5ms 的单次卡顿；标题画面和菜单里不再每 2 秒做一次全量对象扫描。
-- 召唤：召唤超时后才出现的角色会被自动清理，不会留下敌对单位；被暂停打断的自动归队会重新尝试（最多两次）。
-- 稳定性：存档文件写入失败时不再卡住后续操作；MOD 启动时不会因为助手正在读取文件而停用；伊芙在特殊移动中被长距离传送时，同伴不再被误判为倒下；游戏与助手的时钟相差一两秒时不再拒绝操作。
-- 桌面助手：助手开着时也能正常更新、回退和卸载 MOD，卸载不会再丢失回退备份；客串召唤和全体操作不再误报“未确认”；游戏未连接时仍可修改生存与数值设置；归队中的同伴状态显示正确；补全几种提示文字；用方向键调整滑块时不再连续保存；屏蔽刷新、打印等浏览器快捷键；界面进程异常退出后自动恢复。
-- 设置：保存时不再丢失手动添加的高级选项；配置里个别数值异常时只修正该项，不再整份恢复默认。
+- **性能与稳定性**：优化文件同步与菜单态检测，消除周期性扫描开销；召唤超时自动清理迟到单位，存档读写异常不再阻塞后续指令。
+- **桌面助手**：支持在助手开启状态下直接安装、在线检查更新、回退与卸载 MOD，保留用户配置与回退备份；支持离线修改生存与数值设置，异常退出自动恢复界面。
 
 ## 2.1.0（2026-11-27）
 
-全新重写的 2.x 版本，替代 0.5.3。
-
-- 跟随：改用游戏原生寻路与跑停动作；落后加速；停下后站到两侧不挡镜头；可穿透；同层归位；快速旅行与换图跟随；游泳、攀爬、下落时原地等待；过场隐藏。
-- 战斗：主动助战 / 跟随反击 / 只跟随；伊芙一出手即参战；迅驰连段与突进，渡鸦、红莲大招组合与突进；不打伊芙、不追远处和其他楼层的敌人、跳过隐形辅助角色；被拖远自动脱战。
-- 原地待命（F10 / LB+Y）。
-- 图鉴：143 个角色可召唤为客串同伴，怪物与 Boss 可用原生 AI 参战（实验）。
-- 持续回血与日常伤害 / 承伤设置。
-- 桌面助手：星环 HUD 界面、Windows 11 毛玻璃、热键录制、游戏内提示浮窗、安装 / 更新 / 回退。
-- 性能：游戏线程平均每次巡检约 0.3ms，召唤不再做全局对象扫描；状态文件写盘仍有偶发的 5–8ms 单次尖峰（约每 30 秒一次）。
+- 全新重写的 2.x 架构：采用《剑星》原生寻路与跑停动画管线，提供三种战斗姿态、原地待命、角色图鉴、持续回血与伤害倍率调节，以及中英双语星环 HUD 桌面助手与游戏内提示浮窗。

@@ -15,11 +15,11 @@
   const formDesc = {
     raven: {
       human: ["人形 Boss 招式，近战高机动。", "A fast melee fighter with her human-form moves."],
-      beast: ["兽形孽奇拔（实验），只跟随。", "Experimental beast form. Follows only."],
+      beast: ["兽形孽奇拔 Boss 招式，突袭与范围斩击。", "Beast-form Boss moveset with rush combos and area slashes."],
     },
     tachy: {
       human: ["第七空降小队队长，刀剑连击。", "Leader of the 7th Airborne Squad. Chains sword attacks."],
-      infected: ["感染形态（实验），只跟随。", "Experimental infected form. Follows only."],
+      infected: ["感染形态 Boss 招式，重斩连击与突进斩。", "Infected-form Boss moveset with heavy slashes and dash attacks."],
     },
     scarlet: {boss: ["NIKKE 联动角色，需要 DLC。", "Scarlet requires the NIKKE DLC."]},
   };
@@ -32,7 +32,7 @@
     following: ["跟随", "FOLLOWING"], idle: ["停留", "IDLE"], fighting: ["战斗", "FIGHTING"],
     hidden: ["暂离", "AWAY"], spawning: ["召唤中", "SUMMONING"], lost: ["掉队", "REGROUPING"],
     regrouping: ["归队中", "REGROUPING"], down: ["倒下", "DOWN"], holding: ["待命", "HOLDING"],
-    standby: ["待命", "STANDBY"], offline: ["未连接", "OFFLINE"], locked: ["需要 DLC", "DLC REQUIRED"],
+    standby: ["待命", "STANDBY"], offline: ["未连接", "OFFLINE"], locked: ["DLC 待确认", "CHECK DLC"],
   };
   const ranges = {
     regen_rate: [1, 10, "%"], revive_delay: [5, 60, "s"], damage: [50, 200, "%"], taken: [30, 150, "%"],
@@ -110,8 +110,10 @@
         row.querySelector(".unit-select").setAttribute("aria-pressed", choice);
         const kb = config.keys.keyboard;
         const gp = config.keys.gamepad;
-        row.querySelector("em").textContent = key(kb[unit.id]);
-        row.querySelector(".who small span").textContent = `· ${key(gp.modifier)}+${key(gp[unit.id])}`;
+        const kbBound = kb[unit.id] && kb[unit.id].toLowerCase() !== "none";
+        const gpBound = gp[unit.id] && gp[unit.id].toLowerCase() !== "none";
+        row.querySelector("em").textContent = kbBound ? key(kb[unit.id]) : "—";
+        row.querySelector(".who small span").textContent = gpBound ? `· ${key(gp.modifier)}+${key(gp[unit.id])}` : "";
 
         const label = row.querySelector(".state");
         const stateText = view.state === "down" ? downText(view.actor) :
@@ -126,13 +128,14 @@
         }
         const cmd = view.command;
         const action = row.querySelector(".toggle");
-        const actionLabel = cmd === "dismiss" ? t("解散", "Dismiss") : t("召唤", "Summon");
+        const actionLabel = cmd === "dismiss" ? t("解散", "Dismiss") :
+          view.locked ? t("重新检查 DLC", "Retry DLC") : t("召唤", "Summon");
         action.querySelector(".action-label").textContent = actionLabel;
         action.setAttribute("aria-label", t(`${actionLabel}${name(unit)}`, `${actionLabel} ${name(unit)}`));
         const awaiting = pending.get(unit.id);
         const activePending = awaiting?.field === "active";
         action.classList.toggle("busy", activePending && awaiting.waiting);
-        action.disabled = !canCommand(snapshot, cmd) || view.locked || view.state === "spawning" ||
+        action.disabled = !canCommand(snapshot, cmd) || view.state === "spawning" ||
           !!awaiting || batchPending;
         action.setAttribute("aria-busy", activePending);
         const hold = row.querySelector("[data-hold]");
@@ -154,9 +157,10 @@
         button.disabled = !canCommand(snapshot, cmd) || batchPending || pending.size > 0 || (cmd === "hold" && count === 0);
       }
       const kbd = value => `<kbd>${escape(key(value))}</kbd>`;
-      const keyList = units.map(unit => kbd(config.keys.keyboard[unit.id])).join(" ");
+      const boundKeys = units.map(unit => config.keys.keyboard[unit.id]).filter(v => v && v.toLowerCase() !== "none");
+      const keyList = boundKeys.length ? boundKeys.map(kbd).join(" ") : kbd("None");
       const mod = kbd(config.keys.gamepad.modifier);
-      const controls = units.every(unit => config.keys.gamepad[unit.id].startsWith("Gamepad_DPad_")) ? "十字键" : "对应键";
+      const controls = units.every(unit => String(config.keys.gamepad[unit.id] || "").startsWith("Gamepad_DPad_")) ? "十字键" : "对应键";
       const syncTip = snapshot.connected ? "这里的设置会立刻同步到游戏。" : "设置会在下次进游戏时生效。";
       $("#squad-hint").innerHTML = t(
         `游戏里直接按 ${keyList} 召唤或解散，手柄按住 ${mod} 再按${controls}。${syncTip}`,
@@ -281,7 +285,8 @@
             row(t("承受伤害", "Damage taken"), t("越低越耐打", "Lower values reduce damage taken"), slider("taken", scaling), "taken"), true);
       }
 
-      const passive = ["beast", "infected"].includes(settings.form);
+      const passive = view.actor?.form === settings.form && !view.actor?.auditPending &&
+        view.actor?.stance === "passive" && settings.stance !== "passive";
       for (const button of grid.querySelectorAll("[data-seg] button")) {
         const field = button.parentElement.dataset.seg;
         const value = field === "stance" && passive ? "passive" : settings[field];

@@ -27,6 +27,13 @@ assert(defaults.keys.gamepad.modifier == "Gamepad_LeftShoulder" and defaults.key
 assert(defaults.keys.gamepad.tachy == "Gamepad_DPad_Up" and defaults.keys.gamepad.scarlet == "Gamepad_DPad_Right")
 assert(defaults.keys.gamepad.recall_all == "Gamepad_DPad_Down")
 assert(defaults.keys.keyboard.hold_all == "F10" and defaults.keys.gamepad.hold_all == "Gamepad_FaceButton_Top")
+for _, extra in ipairs({"summon_all", "dismiss_all", "cycle_stance", "toggle_pass_through", "summon_last_codex", "clear_codex"}) do
+    assert(defaults.keys.keyboard[extra] == "None" and defaults.keys.gamepad[extra] == "None")
+end
+local unbound = Config.parse('{"keys":{"keyboard":{"raven":"none","cycle_stance":"G","summon_all":"None"}}}')
+assert(unbound.config_error == nil and unbound.keys.keyboard.raven == "None" and unbound.keys.keyboard.cycle_stance == "G")
+local badModifier = Config.parse('{"keys":{"gamepad":{"modifier":"None"}}}')
+assert(type(badModifier.config_error) == "string")
 local encodedDefaults = Json.encode(defaults)
 assert(Json.encode(Config.read(root)) == encodedDefaults)
 assert(Json.encode(Config.parse("{}")) == encodedDefaults)

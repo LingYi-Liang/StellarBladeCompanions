@@ -17,6 +17,15 @@ static class DesktopChecks
     {
         BackdropAndPlacement();
         Installation();
+        string digest = new string('a', 64);
+        string latest = "{\"tag_name\":\"v2.2.1\",\"assets\":[{\"name\":\"StellarCompanions-2.2.1-mod.zip\"," +
+            "\"browser_download_url\":\"https://github.com/example/mod.zip\",\"digest\":\"sha256:" + digest + "\"}]}";
+        var offer = UpdateClient.ParseOffer(latest, true);
+        Check(offer.version == "2.2.1" && offer.sha256 == digest, "select and verify official mod asset");
+        bool rejected = false;
+        try { UpdateClient.ParseOffer(latest.Replace(digest, "bad"), true); }
+        catch (InvalidDataException) { rejected = true; }
+        Check(rejected, "invalid release digest is rejected");
         Console.WriteLine("Desktop checks passed (window fallback, placement, installer lifecycle, locked folders, backup recovery).");
     }
 
@@ -69,7 +78,15 @@ static class DesktopChecks
             Bundle(second, "2.0.1");
 
             Installer.InstallBundled(game, first, "2.0.0");
-            Check(PackageStamp.Read(game.ModRoot) == "2.0.0", "install");
+            Check(PackageStamp.ReadInstalled(game.ModRoot) == "2.0.0", "install");
+            var oldScripts = Path.Combine(game.ModRoot, "Scripts");
+            File.WriteAllText(Path.Combine(oldScripts, "main.lua"),
+                "local BUILD_FLAVOR = \"release\"\nlocal BUILD_VERSION = \"2.0.0\"\nlocal C = require(\"sc_companions\")");
+            File.WriteAllText(Path.Combine(oldScripts, "sc_companions.lua"), "return {}");
+            File.WriteAllText(Path.Combine(oldScripts, "sc_bridge.lua"), "return {}");
+            File.WriteAllText(Path.Combine(game.ModRoot, "version.json"),
+                "{\"version\":\"2.0.0\",\"build\":\"release\",\"git\":\"5ffb853\",\"deployedAt\":\"2026-11-27T10:05:56+00:00\"}");
+            Check(PackageStamp.ReadInstalled(game.ModRoot) == "2.0.0", "recognize pre-product local deployment");
             var registration = File.ReadAllBytes(modsFile);
             Check(registration[0] == 239 && File.ReadAllText(modsFile) == "OtherMod : 1\r\nStellarCompanions : 1\r\n",
                 "activate the mod and preserve other registrations");
@@ -80,11 +97,11 @@ static class DesktopChecks
             File.WriteAllText(squad, "{\"active\":{\"tachy\":true}}");
             File.WriteAllText(heartbeat, "an old session");
             Installer.InstallBundled(game, second, "2.0.1");
-            Check(PackageStamp.Read(game.ModRoot) == "2.0.1" && Installer.RollbackVersion(game) == "2.0.0", "update and backup");
+            Check(PackageStamp.ReadInstalled(game.ModRoot) == "2.0.1" && Installer.RollbackVersion(game) == "2.0.0", "update and backup");
             Check(File.ReadAllText(config).Contains("false") && File.Exists(squad) && !File.Exists(heartbeat), "update preserves user settings");
             File.WriteAllText(config, "{\"restore_squad\":true}");
             Installer.Rollback(game);
-            Check(PackageStamp.Read(game.ModRoot) == "2.0.0" && File.ReadAllText(config).Contains("true"), "rollback keeps latest settings");
+            Check(PackageStamp.ReadInstalled(game.ModRoot) == "2.0.0" && File.ReadAllText(config).Contains("true"), "rollback keeps latest settings");
             Installer.Uninstall(game);
             Check(!game.ModInstalled && Installer.RollbackVersion(game) == "2.0.0", "uninstall remains reversible");
             Installer.InstallBundled(game, second, "2.0.1");
@@ -98,7 +115,7 @@ static class DesktopChecks
                 try { Installer.Uninstall(game); }
                 catch (IOException) { blocked = true; }
                 catch (UnauthorizedAccessException) { blocked = true; }
-                Check(blocked && game.ModInstalled && PackageStamp.Read(game.ModRoot) == "2.0.1"
+                Check(blocked && game.ModInstalled && PackageStamp.ReadInstalled(game.ModRoot) == "2.0.1"
                     && Installer.RollbackVersion(game) == "2.0.0", "a blocked uninstall keeps the installation and its backup");
             }
 
@@ -109,6 +126,8 @@ static class DesktopChecks
             Installer.Uninstall(game);
             release.Wait();
             Check(!game.ModInstalled && Installer.RollbackVersion(game) == "2.0.1", "a briefly held file does not fail an uninstall");
+            Check(File.ReadAllText(modsFile) == "OtherMod : 1\r\n" && File.ReadAllBytes(modsFile)[0] == 239,
+                "uninstall removes only the mod registration and preserves the BOM");
 
             // A backup set aside by an interrupted replacement is restored by the next operation.
             var work = Path.Combine(loader, ".StellarCompanions-install");

@@ -33,8 +33,7 @@ assert(#lines == 60)
 perf:report()
 assert(#lines == 60)
 now = 60
-perf:report()
-perf:report()
+for _ = 1, 3 do perf:report() end
 assert(#lines == 61 and lines[61]:match("Perf 60s.*frameGap"))
 now = 81
 assert(perf:snapshot().last60s.pump.count == 0)
@@ -46,8 +45,8 @@ for index = 1, 3000 do
     busy:frameCost(index / 100, now)
 end
 local many = busy:snapshot().last60s.frameCost
-assert(many.count == 3000 and many.p95Samples == 1200)
-assert(many.p95 == 29.4 and many.max == 30)
+assert(many.count == 3000 and many.p95Samples == 3000)
+assert(many.p95 == 28.5 and many.max == 30)
 
 -- summary(index) yields one series at a time and matches snapshot().
 now = 0
@@ -86,3 +85,13 @@ for index = 1, 500 do
 end
 table.sort(values)
 assert(reference:snapshot().last60s.frameGap.p95 == values[math.ceil(#values * 0.95)])
+
+
+now = 0
+local sustained = Perf.new{clock = clock}
+for i = 1, 3600 do
+    now = i / 60
+    sustained:frameGap(i <= 1800 and 12 or 1, now)
+end
+local full = sustained:snapshot().last60s.frameGap
+assert(full.count == 3600 and full.p95Samples == 3600 and full.p95 == 12)

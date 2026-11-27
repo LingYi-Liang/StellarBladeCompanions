@@ -192,6 +192,16 @@ namespace StellarBladeCompanions
             Require(!RuntimeConfig.TryValidate(draft, out normalized, out reason) && reason.StartsWith("keys.gamepad."),
                 "Conflict with the global modifier was accepted.");
             At(draft, "keys", "gamepad")["raven"] = "Gamepad_DPad_Left";
+            At(draft, "keys", "keyboard")["cycle_stance"] = "G";
+            At(draft, "keys", "keyboard")["summon_all"] = "none";
+            Require(RuntimeConfig.TryValidate(draft, out normalized, out reason)
+                && Equals(At(normalized, "keys", "keyboard")["cycle_stance"], "G")
+                && Equals(At(normalized, "keys", "keyboard")["summon_all"], "None"),
+                "Optional hotkeys and None bindings should validate.");
+            At(draft, "keys", "gamepad")["modifier"] = "None";
+            Require(!RuntimeConfig.TryValidate(draft, out normalized, out reason) && reason == "keys.gamepad.modifier",
+                "Gamepad modifier must not accept None.");
+            At(draft, "keys", "gamepad")["modifier"] = "Gamepad_RightShoulder";
             Require(!RuntimeConfig.TryValidate(Object("companions", Object("tachy", Object("form", "beast"))),
                 out normalized, out reason) && reason == "companions.tachy.form", "Invalid form was accepted.");
             Require(!RuntimeConfig.TryValidate(Object("restore_squad", "true"), out normalized, out reason), "Boolean coercion.");
@@ -329,11 +339,20 @@ namespace StellarBladeCompanions
                         "Invalid hold arguments were sent.");
 
                 foreach (var args in new[] { Object(), Object("row", "N_TachyNPC"), Object("row", "n_kaya"),
-                    Object("row", 30180), Object("row", "N_Kaya", "id", 30180) })
+                    Object("row", 30180), Object("row", "N_Kaya", "id", 30180), Object("row", "N_Kaya", "role", "boss") })
                     Require((await bridge.SendAsync("summon_guest", args)).code == "invalid_request" && !File.Exists(inbox),
                         "Invalid guest arguments were sent.");
-                Require((await bridge.SendAsync("dismiss_guest", Object("row", "N_Kaya"))).code == "invalid_request"
-                    && !File.Exists(inbox), "Dismiss guest accepted arguments.");
+                foreach (var badDismiss in new[] { Object("row", "N_TachyNPC"), Object("id", "guest_9"), Object("id", "guest", "row", "N_Kaya") })
+                    Require((await bridge.SendAsync("dismiss_guest", badDismiss)).code == "invalid_request"
+                        && !File.Exists(inbox), "Dismiss guest accepted invalid arguments.");
+                foreach (var validDismiss in new[] { Object("id", "guest_2"), Object("row", "N_Kaya") })
+                {
+                    var dismissTarget = bridge.SendAsync("dismiss_guest", validDismiss);
+                    var dismissReq = await Claim(root);
+                    Require(Equals(dismissReq["cmd"], "dismiss_guest"), "Targeted dismiss_guest failed.");
+                    Save(root, "ack.json", Ack(dismissReq));
+                    Require((await dismissTarget).ok, "Targeted dismiss_guest acknowledgement failed.");
+                }
                 using (var missingCodex = new RuntimeBridge(root, Path.Combine(root, "missing-codex.js")))
                     Require((await missingCodex.SendAsync("summon_guest", Object("row", "N_Kaya"))).code == "invalid_request"
                         && !File.Exists(inbox), "A missing Codex must reject guest summons.");
@@ -343,6 +362,24 @@ namespace StellarBladeCompanions
                     "An allowed non-default guest variant did not reach the runtime.");
                 Save(root, "ack.json", Ack(guestRequest));
                 Require((await summonGuest).ok, "Guest summon acknowledgement was lost.");
+
+                foreach (var pair in new[] { new[] { "M_ClriketA", "enemy" }, new[] { "N_Dororong", "wild" }, new[] { "M_DummyA", "ally" } })
+                {
+                    var roleSummon = bridge.SendAsync("summon_guest", Object("row", pair[0], "role", pair[1]));
+                    var roleReq = await Claim(root);
+                    Require(Equals(At(roleReq, "args")["row"], pair[0]) && Equals(At(roleReq, "args")["role"], pair[1]),
+                        "Expanded Codex row or role did not reach the runtime.");
+                    Save(root, "ack.json", Ack(roleReq));
+                    Require((await roleSummon).ok, "Role summon acknowledgement failed.");
+                }
+                foreach (var noArgCmd in new[] { "clear_codex", "summon_last_codex", "cycle_stance", "toggle_pass_through" })
+                {
+                    var op = bridge.SendAsync(noArgCmd, Object());
+                    var opReq = await Claim(root);
+                    Require(Equals(opReq["cmd"], noArgCmd) && At(opReq, "args").Count == 0, "Zero-arg command malformed.");
+                    Save(root, "ack.json", Ack(opReq));
+                    Require((await op).ok, "Zero-arg command acknowledgement failed.");
+                }
 
                 foreach (var args in new object[] { null, new object[] { true }, Object(), Object("fight", null),
                     Object("fight", "true"), Object("fight", 1), Object("fight", true, "row", "N_Kaya") })

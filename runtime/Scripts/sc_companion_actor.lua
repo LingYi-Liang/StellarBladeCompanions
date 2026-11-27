@@ -15,7 +15,7 @@ Actor.tagPrefix = "StellarCompanions:"
 local NAVIGATION = "/Script/NavigationSystem.Default__NavigationSystemV1"
 local AI_HELPER = "/Script/AIModule.Default__AIBlueprintHelperLibrary"
 local EXTENT = {X = 80, Y = 80, Z = 300}
-local STATION_EXTENT = {X = 150, Y = 150, Z = 400}
+local STATION_EXTENT = {X = 150, Y = 150, Z = 120}
 local CONTROLLER_RETRY = 2
 local controllers = setmetatable({}, {__mode = "k"})
 
@@ -106,16 +106,100 @@ function Actor.lastMoveType(object)
     return result
 end
 
--- passThrough(companion, eve, on): both root components ignore the other actor when
--- moving (UPrimitiveComponent::IgnoreActorWhenMoving). World and enemy collision stay.
-function Actor.passThrough(object, other, on)
+-- passThrough(companion, eve, on, state?): all character collision primitives ignore
+-- the other actor when moving, plus ASBCharacter overlap/push flags and player channel
+-- response when distinct. World and enemy collision stay intact.
+local PASS_FLAGS = {"bIgnoreCharacterCollision", "bDisableLocationFromOverlapCollision", "bDisableMoveCollisionOverlap"}
+local EXTRA_CAPSULES = {"OverlapBodyCollision", "PhysicsCapsuleCollision"}
+
+local function characterPrimitives(actor, root)
+    local list = {root}
+    for _, field in ipairs(EXTRA_CAPSULES) do
+        local comp = Actor.get(actor, field)
+        if Actor.valid(comp) and comp ~= root then list[#list + 1] = comp end
+    end
+    return list
+end
+
+function Actor.passThrough(object, other, on, state)
     local own = Actor.call(object, "K2_GetRootComponent")
     local theirs = Actor.call(other, "K2_GetRootComponent")
     if not Actor.valid(own) or not Actor.valid(theirs) then return nil, "pass_through_unavailable" end
-    local first = Actor.invoke(own, "IgnoreActorWhenMoving", other, on == true)
-    local second = Actor.invoke(theirs, "IgnoreActorWhenMoving", object, on == true)
+    local flag = on == true
+    local first = Actor.invoke(own, "IgnoreActorWhenMoving", other, flag)
+    local second = Actor.invoke(theirs, "IgnoreActorWhenMoving", object, flag)
     if not first or not second then return nil, "pass_through_failed" end
+    local ownParts = characterPrimitives(object, own)
+    local theirParts = characterPrimitives(other, theirs)
+    for i = 2, #ownParts do Actor.invoke(ownParts[i], "IgnoreActorWhenMoving", other, flag) end
+    for i = 2, #theirParts do Actor.invoke(theirParts[i], "IgnoreActorWhenMoving", object, flag) end
+    if flag then
+        if state and not state.flags then
+            local saved = {}
+            for _, field in ipairs(PASS_FLAGS) do
+                local current = Actor.get(object, field)
+                if type(current) == "boolean" then saved[field] = current end
+            end
+            state.flags = saved
+        end
+        for _, field in ipairs(PASS_FLAGS) do
+            pcall(function() object[field] = true end)
+        end
+        local eveChannel = Actor.call(theirs, "GetCollisionObjectType")
+        local ownChannel = Actor.call(own, "GetCollisionObjectType")
+        if type(eveChannel) == "number" and type(ownChannel) == "number" and eveChannel ~= ownChannel and eveChannel > 2 then
+            if state and not state.channels then
+                local saved = {}
+                for i, comp in ipairs(ownParts) do
+                    local resp = Actor.call(comp, "GetCollisionResponseToChannel", eveChannel)
+                    if type(resp) == "number" then saved[i] = resp end
+                end
+                state.channel = eveChannel
+                state.channels = saved
+            end
+            for _, comp in ipairs(ownParts) do
+                Actor.invoke(comp, "SetCollisionResponseToChannel", eveChannel, 0)
+            end
+        end
+    elseif state then
+        if state.flags then
+            for field, original in pairs(state.flags) do
+                pcall(function() object[field] = original end)
+            end
+            state.flags = nil
+        end
+        if state.channel and state.channels then
+            for i, comp in ipairs(ownParts) do
+                local resp = state.channels[i]
+                if type(resp) == "number" then
+                    Actor.invoke(comp, "SetCollisionResponseToChannel", state.channel, resp)
+                end
+            end
+            state.channel, state.channels = nil, nil
+        end
+    end
     return true
+end
+
+function Actor.ignorePeer(object, other, on)
+    local own = Actor.call(object, "K2_GetRootComponent")
+    local theirs = Actor.call(other, "K2_GetRootComponent")
+    if not Actor.valid(own) or not Actor.valid(theirs) then return false end
+    local flag = on == true
+    for _, comp in ipairs(characterPrimitives(object, own)) do
+        Actor.invoke(comp, "IgnoreActorWhenMoving", other, flag)
+    end
+    for _, comp in ipairs(characterPrimitives(other, theirs)) do
+        Actor.invoke(comp, "IgnoreActorWhenMoving", object, flag)
+    end
+    return true
+end
+
+function Actor.isGrounded(object)
+    local move = Actor.movement(object)
+    if not move then return true end
+    local grounded = Actor.call(move, "IsMovingOnGround")
+    return grounded ~= false
 end
 
 function Actor.runningSkill(object)
@@ -250,8 +334,8 @@ end
 function Actor:resolveClass(def, allowLoad)
     local classPath = def.classPath
     local available = self.classes[classPath]
-    -- Cache the availability result so a collected UClass wrapper cannot trigger another load.
-    if available ~= nil then return available or nil end
+    -- Successful availability survives wrapper collection. A later explicit request may retry a miss.
+    if available == true then return true end
     local class = lookup(self.env, classPath)
     if not class and allowLoad and type(self.env.LoadAsset) == "function" then
         -- Cooked registries can expose either object name.
@@ -265,7 +349,6 @@ function Actor:resolveClass(def, allowLoad)
         self.classes[classPath] = true
         return true
     end
-    if allowLoad then self.classes[classPath] = false end
 end
 
 local function rotation(yaw)
@@ -283,12 +366,6 @@ local function projectToNavigation(self, pawn, point, extent)
     return projected
 end
 
-function Actor:projectPoint(pawn, point)
-    point = vector(point)
-    if not point then return nil, "invalid_point" end
-    return projectToNavigation(self, pawn, point, STATION_EXTENT)
-end
-
 -- Placement keeps companions on EVE's floor: a candidate must project onto the navmesh
 -- within FLOOR_TOLERANCE of EVE's own ground and have a full, short path to her.
 local FLOOR_EXTENT = {X = 80, Y = 80, Z = 120}
@@ -298,6 +375,24 @@ local MAX_CANDIDATES = 10
 local function groundOf(self, pawn, eve)
     local ground = projectToNavigation(self, pawn, {X = eve.X, Y = eve.Y, Z = eve.Z - 90}, {X = 50, Y = 50, Z = 200})
     return ground or {X = eve.X, Y = eve.Y, Z = eve.Z - 90}
+end
+
+-- A side-step is cosmetic. If it would send the companion onto a different
+-- floor or around a blocked nav edge, leave the regular follow path available.
+function Actor:projectPoint(ctx, point, from, actor)
+    if self.stationCheckUsed then return nil, "deferred" end
+    self.stationCheckUsed = true
+    local eve = Actor.position(ctx.pawn)
+    if not point or not from or not eve or not Actor.valid(ctx.controller) then return nil end
+    local ground = groundOf(self, ctx.pawn, eve)
+    local dest = projectToNavigation(self, ctx.pawn, {X = point.X, Y = point.Y, Z = ground.Z}, STATION_EXTENT)
+    if not dest or math.abs(dest.Z - ground.Z) > FLOOR_TOLERANCE then return nil end
+    local foot = vector(Actor.call(actor, "GetActorBottomLocation"))
+    local height = foot and foot.Z - ground.Z or from.Z - eve.Z
+    if math.abs(height) > FLOOR_TOLERANCE then return nil end
+    local start = foot or {X = from.X, Y = from.Y, Z = ground.Z}
+    local ok, blocked = Actor.invoke(self.navigation, "NavigationRaycast", ctx.pawn, start, dest, {}, nil, ctx.controller)
+    if ok and blocked == false then return dest end
 end
 
 local function reachable(self, pawn, from, to)
@@ -313,6 +408,10 @@ end
 local function candidate(self, pawn, ground, x, y)
     local point = projectToNavigation(self, pawn, {X = x, Y = y, Z = ground.Z}, FLOOR_EXTENT)
     if not point or math.abs(point.Z - ground.Z) > FLOOR_TOLERANCE then return nil end
+    if self.pathsLeft ~= nil then
+        if self.pathsLeft == 0 then return nil, "pending" end
+        self.pathsLeft = self.pathsLeft - 1
+    end
     if not reachable(self, pawn, point, ground) then return nil end
     return {X = point.X, Y = point.Y, Z = point.Z + 90}
 end
@@ -329,17 +428,115 @@ local function behindCamera(point, camera, yaw, pitch)
     return dot < 0
 end
 
+local function horizontalNear(a, b)
+    return (a.X - b.X)^2 + (a.Y - b.Y)^2 <= FLOOR_TOLERANCE^2
+end
+
+-- The game's combat lock may be absent on NPCs. Never substitute EVE's lock,
+-- the follow goal or the cosmetic look-at actor. Only positive readbacks can veto.
+local LEASH_IDLE, LEASH_BATTLE = 1800, 3000
+
+function Actor:lockBarrier(entry, ctx, now, inBattle)
+    if now < (entry.nextLockCheck or 0) then return entry.lockBarrier, entry.hasValidLock == true end
+    entry.nextLockCheck = now + 0.5
+    local actor = entry.actor
+    local target = Actor.call(actor, "GetLockOnTargetCharacter")
+    local key = address(target)
+    if not key then
+        if now >= (entry.barrierUntil or 0) then entry.lockBarrier = nil end
+        entry.lockTarget, entry.obstructedAt, entry.hasValidLock = nil, nil, nil
+        return entry.lockBarrier, false
+    end
+    if key ~= entry.lockTarget then
+        entry.lockTarget, entry.lockBarrier, entry.obstructedAt, entry.barrierUntil = key, nil, nil, nil
+    end
+    local reason, blockedSample
+    if not Actor.inWorld(target, ctx) then
+        reason = "world"
+    elseif key == address(ctx.pawn) or key == address(actor) or Actor.taggedUid(target) then
+        reason = "friendly"
+    else
+        local from = vector(Actor.call(actor, "GetActorBottomLocation"))
+        local to = vector(Actor.call(target, "GetActorBottomLocation"))
+        local eveFoot = vector(Actor.call(ctx.pawn, "GetActorBottomLocation")) or Actor.position(ctx.pawn)
+        local foePos = to or Actor.position(target)
+        local maxRange = inBattle and LEASH_BATTLE or LEASH_IDLE
+        local actorGrounded = Actor.isGrounded(actor)
+        local targetGrounded = Actor.isGrounded(target)
+        local verticalLimit = (actorGrounded and targetGrounded) and 400 or 1400
+        local refZ = (not actorGrounded and Actor.isGrounded(ctx.pawn) and eveFoot and eveFoot.Z) or (from and from.Z)
+        if eveFoot and foePos and (foePos.X - eveFoot.X)^2 + (foePos.Y - eveFoot.Y)^2 > maxRange^2 then
+            reason = "leash"
+        elseif refZ and to and math.abs(refZ - to.Z) > verticalLimit then
+            reason = "floor"
+        elseif from and to and actorGrounded and targetGrounded and self.sightLeft and self.sightLeft > 0 then
+            self.sightLeft = self.sightLeft - 1
+            local controller = companionController(actor)
+            local visible = Actor.call(controller, "LineOfSightTo", target, {X = 0, Y = 0, Z = 0}, false)
+            if visible == false then
+                local stacked = horizontalNear(from, to) and math.abs(from.Z - to.Z) > FLOOR_TOLERANCE
+                local navBlocked = stacked
+                if not navBlocked and Actor.call(self.navigation, "NavigationRaycast",
+                    ctx.pawn, from, to, {}, nil, controller) == true then
+                    if Actor.get(self.navigation, "FindPathToLocationSynchronously") == nil then
+                        navBlocked = true
+                    elseif self.pathsLeft == nil or self.pathsLeft > 0 then
+                        if self.pathsLeft ~= nil then self.pathsLeft = self.pathsLeft - 1 end
+                        navBlocked = not reachable(self, ctx.pawn, from, to)
+                    else
+                        entry.nextLockCheck = now
+                        return entry.lockBarrier, entry.hasValidLock == true
+                    end
+                end
+                if navBlocked then
+                    blockedSample = true
+                    entry.obstructedAt = entry.obstructedAt or now
+                    if now - entry.obstructedAt >= 0.5 then reason = "obstructed" end
+                end
+            end
+        elseif from and to and actorGrounded and targetGrounded then
+            -- Another member used this pump's trace. Retry next survey in rotated order.
+            entry.nextLockCheck = now
+            return entry.lockBarrier, entry.hasValidLock == true
+        end
+    end
+    if not blockedSample then entry.obstructedAt = nil end
+    entry.lockBarrier = reason
+    entry.hasValidLock = reason == nil
+    entry.barrierUntil = reason and now + 1 or nil
+    return reason, reason == nil
+end
+
+function Actor:beginNavigationPump(worldKey)
+    self.pathsLeft, self.sightLeft, self.stationCheckUsed = 2, 1, false
+    if self.searchWorld ~= worldKey then
+        self.searchWorld, self.placementCursor = worldKey, {}
+    end
+end
+
 function Actor:placement(def, ctx, preferOffscreen)
     local eve = Actor.position(ctx.pawn)
     local rot = Actor.call(ctx.pawn, "K2_GetActorRotation")
     if not eve or not rot or not finite(rot.Yaw) then return nil end
     if not Actor.valid(self.navigation) then return nil end
     local ground = groundOf(self, ctx.pawn, eve)
-    local tries = 0
+    self.placementCursor = self.placementCursor or {}
+    local key = (def.characterRow or def.id) .. (preferOffscreen and ":off" or ":near")
+    local cursor = self.placementCursor[key]
+    local skip = cursor and Actor.distance2(cursor.eve, eve) < 100^2 and cursor.index or 0
+    local tries, pending = 0, false
     local function try(x, y, accept)
         if tries >= MAX_CANDIDATES then return nil end
         tries = tries + 1
-        local point = candidate(self, ctx.pawn, ground, x, y)
+        if tries <= skip then return nil end
+        if pending then return nil end
+        local point, reason = candidate(self, ctx.pawn, ground, x, y)
+        if reason == "pending" then
+            self.placementCursor[key] = {eve = eve, index = tries - 1}
+            pending = true
+            return nil
+        end
+        self.placementCursor[key] = nil
         if point and (not accept or accept(point)) then return point end
     end
     local function around(yaw, radius, accept)
@@ -373,44 +570,105 @@ function Actor:placement(def, ctx, preferOffscreen)
         point = around(rot.Yaw + yaw, 150)
         if point then return point, facing(point, eve), tries end
     end
-    return nil, nil, tries
+    if not pending then self.placementCursor[key] = nil end
+    return nil, nil, tries, pending and "pending" or "no_ground"
+end
+
+function Actor:frontPlacement(def, ctx)
+    local eve = Actor.position(ctx.pawn)
+    local rot = Actor.call(ctx.pawn, "K2_GetActorRotation")
+    if not eve or not rot or not finite(rot.Yaw) then return nil end
+    if not Actor.valid(self.navigation) then return nil end
+    local ground = groundOf(self, ctx.pawn, eve)
+    local forwardYaw = Actor.controlYaw(ctx.controller) or rot.Yaw
+    local tries = 0
+    for _, radius in ipairs({420, 300, 560}) do
+        for _, offset in ipairs({0, 25, -25}) do
+            tries = tries + 1
+            local angle = math.rad(forwardYaw + offset)
+            local point, reason = candidate(self, ctx.pawn, ground,
+                ground.X + math.cos(angle) * radius, ground.Y + math.sin(angle) * radius)
+            if reason == "pending" then return nil, nil, tries, "pending" end
+            if point then return point, facing(point, eve), tries end
+        end
+    end
+    return self:placement(def, ctx, false)
 end
 
 function Actor:teleport(entry, ctx, offscreen)
-    local point, rot = self:placement(entry.def, ctx, offscreen)
-    if not point then return false, "no_ground" end
+    local point, rot, _, reason = self:placement(entry.def, ctx, offscreen)
+    if not point then return false, reason or "no_ground" end
     if Actor.call(entry.actor, "K2_TeleportTo", point, rot) ~= true then return false, "teleport_failed" end
     local loc = Actor.position(entry.actor)
     if not loc or Actor.distance2(loc, point) >= 150^2 then return false, "teleport_failed", true end
     return true, "ok", true
 end
 
-function Actor:watchSpawn(def)
-    local path = def.classPath
+local function spawnWatcher(self, path)
     local watcher = self.spawnWatchers[path]
     if not watcher then
         -- UE4SS supplies no hook IDs for this API. Keep one dispatcher per class,
         -- using the same registry across soft reloads; a closed buffer ignores events.
-        watcher = {}
+        watcher = {buffers = {}}
+        if type(self.env.NotifyOnNewObject) ~= "function" then return nil end
+        local registered, result = pcall(self.env.NotifyOnNewObject, path, function(object)
+            if not object then return end
+            for buffer in pairs(watcher.buffers) do
+                if #buffer < 64 then buffer[#buffer + 1] = object else buffer.overflow = true end
+            end
+        end)
+        if not registered or result == false then return nil end
         self.spawnWatchers[path] = watcher
-        if type(self.env.NotifyOnNewObject) == "function" then
-            pcall(self.env.NotifyOnNewObject, path, function(object)
-                local buffer = watcher.buffer
-                if buffer and object then buffer[#buffer + 1] = object end
-            end)
+    end
+    return watcher
+end
+
+function Actor:watchSpawn(def, point)
+    local watcher = spawnWatcher(self, def.classPath)
+    if not watcher and def.classPath ~= "/Script/SB.SBCharacter" then
+        watcher = spawnWatcher(self, "/Script/SB.SBCharacter")
+    end
+    if not watcher then return nil end
+    local buffer = {watcher = watcher}
+    -- Pool reuse may reactivate a previously confirmed companion without firing
+    -- NotifyOnNewObject. Only re-check handles that are currently hidden or pooled away.
+    for _, previous in ipairs(watcher.known or {}) do
+        if Actor.valid(previous) then
+            local pos = point and Actor.position(previous)
+            if Actor.hidden(previous) or not pos or Actor.distance2(pos, point) > 500^2 then
+                buffer[#buffer + 1] = previous
+            end
         end
     end
-    local buffer = {}
-    watcher.buffer = buffer
+    if watcher.buffers then watcher.buffers[buffer] = true
+    else watcher.buffer = buffer end -- dispatcher inherited from a 2.2.0 soft reload
     return buffer
 end
 
+function Actor:rememberSpawn(buffer, object)
+    local watcher = buffer and buffer.watcher
+    if not watcher then return end
+    local known = watcher.known or {}
+    watcher.known = known
+    local addr = Actor.address(object)
+    for i = #known, 1, -1 do
+        local other = Actor.address(known[i])
+        if not other or other == addr then table.remove(known, i) end
+    end
+    if #known >= 8 then table.remove(known, 1) end
+    known[#known + 1] = object
+end
+
 function Actor:finishSpawn(def, buffer)
-    local watcher = self.spawnWatchers[def.classPath]
-    if watcher and watcher.buffer == buffer then watcher.buffer = nil end
+    local watcher = buffer and buffer.watcher or self.spawnWatchers[def.classPath]
+    if watcher and buffer then
+        if watcher.buffers then watcher.buffers[buffer] = nil
+        elseif watcher.buffer == buffer then watcher.buffer = nil end
+    end
 end
 
 function Actor:scan(def)
+    if not def.className then return nil end
     local ok, objects = pcall(self.env.FindAllOf, def.className)
     if not ok or objects ~= nil and type(objects) ~= "table" then return nil end
     return objects or {}
@@ -420,22 +678,66 @@ function Actor:request(def, ctx, point, rot)
     local playerId = Actor.get(Actor.get(ctx.controller, "PlayerState"), "PlayerId")
     if type(playerId) ~= "number" then return false end
     local ok, none = pcall(self.env.FName, "None")
-    if not ok then return false end
+    if not ok or not none then return false end
     local called, result = Actor.invoke(ctx.controller, "ServerRequest_CreateActor",
         def.characterId, point, rot, false, true, playerId, 0, 0, none, false)
     return called and result ~= false
 end
 
+function Actor.hasStoryTag(object)
+    local tags = Actor.get(object, "Tags")
+    if not tags then return false end
+    local ok, story = pcall(function()
+        local count = type(tags.GetArrayNum) == "function" and tags:GetArrayNum() or #tags
+        for i = 1, count do
+            local tag = tags[i]:ToString()
+            if tag ~= "" and tag ~= "None" and tag:sub(1, #Actor.tagPrefix) ~= Actor.tagPrefix then
+                local lower = tag:lower()
+                if tag == "N_Tachy" or lower == "plot" or lower == "originalstory"
+                    or lower:sub(1, 5) == "story" or lower:sub(1, 5) == "quest"
+                    or lower:sub(1, 8) == "cutscene" or lower:sub(1, 8) == "levelseq" then
+                    return true
+                end
+            end
+        end
+        return false
+    end)
+    return ok and story == true
+end
+Actor.hasForeignTag = Actor.hasStoryTag
+
+function Actor.matchesCharacter(object, def, stances, checkStance)
+    if Actor.hasStoryTag(object) then return false end
+    local ok, matched = pcall(function()
+        local info = object.BroadcastSpawnInfo
+        local id = info and info.CharacterDataId
+        if def.characterId and type(id) == "number" and id ~= 0 and id ~= def.characterId then return false end
+        if checkStance and stances and (type(id) ~= "number" or id == 0) then
+            local current = Actor.call(object, "GetCurrentStanceName")
+            if type(current) ~= "string" and current ~= nil then current = current:ToString() end
+            if type(current) == "string" and current ~= "" and current ~= "None" and not stances[current] then
+                return false
+            end
+        end
+        return true
+    end)
+    return ok and matched == true
+end
+
 function Actor.taggedUid(object)
     local tags = Actor.get(object, "Tags")
     if not tags then return nil end
-    for i = 1, #tags do
-        local tag = tags[i]:ToString()
-        if tag:sub(1, #Actor.tagPrefix) == Actor.tagPrefix then
-            local uid = tag:sub(#Actor.tagPrefix + 1)
-            if uid:match("^[%w_%-]+$") then return uid end
+    local ok, found = pcall(function()
+        local count = type(tags.GetArrayNum) == "function" and tags:GetArrayNum() or #tags
+        for i = 1, count do
+            local tag = tags[i]:ToString()
+            if tag:sub(1, #Actor.tagPrefix) == Actor.tagPrefix then
+                local uid = tag:sub(#Actor.tagPrefix + 1)
+                if uid:match("^[%w_%-]+$") then return uid end
+            end
         end
-    end
+    end)
+    if ok then return found end
 end
 
 function Actor.tribe(object)
@@ -447,9 +749,11 @@ end
 local function mark(object, tag, tribe, env)
     if Actor.tribe(object) ~= tribe then return false, "spawn_tribe_mismatch" end
     local tags = object.Tags
-    local slot = #tags + 1
-    for index = 1, #tags do
-        if tags[index]:ToString():sub(1, #Actor.tagPrefix) == Actor.tagPrefix then
+    local count = type(tags.GetArrayNum) == "function" and tags:GetArrayNum() or #tags
+    local slot = count + 1
+    for index = 1, count do
+        local existing = tags[index]:ToString()
+        if existing == "None" or existing:sub(1, #Actor.tagPrefix) == Actor.tagPrefix then
             slot = index
             break
         end
@@ -468,6 +772,22 @@ function Actor:mark(object, uid, tribe)
     return success, reason
 end
 
+function Actor:unmark(object, uid)
+    if not Actor.valid(object) or type(self.env.FName) ~= "function" then return end
+    pcall(function()
+        local tags = object.Tags
+        if not tags then return end
+        local expected = uid and (Actor.tagPrefix .. uid) or nil
+        local count = type(tags.GetArrayNum) == "function" and tags:GetArrayNum() or #tags
+        for index = 1, count do
+            local existing = tags[index]:ToString()
+            if existing == expected or (not expected and existing:sub(1, #Actor.tagPrefix) == Actor.tagPrefix) then
+                tags[index] = self.env.FName("None")
+            end
+        end
+    end)
+end
+
 function Actor.stop(object, reason)
     local ok, result = Actor.invoke(Actor.get(object, "BrainComponent"), "StopLogic", reason)
     return ok and result ~= false
@@ -481,8 +801,13 @@ end
 
 function Actor.visibility(object, hidden)
     local called, result = Actor.invoke(object, "SetActorHiddenInGame", hidden)
-    local collisionCalled, collisionResult = Actor.invoke(object, "SetActorEnableCollision", not hidden)
-    return called and result ~= false and collisionCalled and collisionResult ~= false
+    local collisionCalled, collisionResult = Actor.invoke(object, "SetActorEnableCollision", not hidden, false)
+    if not called or result == false then return false, "visibility_failed" end
+    if not collisionCalled or collisionResult == false then return false, "collision_failed" end
+    local enabled = Actor.call(object, "GetActorEnableCollision")
+    if enabled ~= (not hidden) then return false, "collision_failed" end
+    if Actor.hidden(object) ~= hidden then return false, "visibility_failed" end
+    return true
 end
 
 return Actor

@@ -1,83 +1,150 @@
 # Stellar Companions
 
-《剑星》(Stellar Blade) PC 版同伴 MOD。召唤渡鸦、迅驰、红莲，和伊芙一起探索、一起战斗；也可以从图鉴里挑一个角色作为客串同伴。
+**《剑星》(Stellar Blade) PC 版同伴与全单位图鉴 MOD** · **Companion & Full-Roster Codex Mod for Stellar Blade (PC)**
 
-![桌面助手的小队页](docs/images/squad.png)
+[中文介绍](#中文介绍) · [English Guide](#english-guide) · [Standalone English README](README_EN.md) · [更新记录 / Changelog](CHANGELOG.md)
 
-## 功能
+<table>
+  <thead>
+    <tr>
+      <th width="50%">⬇️ 下载最新版 · v2.3.2（中文）</th>
+      <th width="50%">⬇️ Download Latest · v2.3.2 (English)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.2-win64.zip">📦 下载完整桌面版（推荐 · Win64.zip）</a></strong><br>
+        含中英双语桌面助手 + 游戏内 MOD + 使用说明，一键安装与在线更新。</p>
+        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.2-manual.zip">🗂️ 下载纯手动安装包（Manual.zip）</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">查看最新发行页</a></p>
+        <p><sub>🔄 已安装旧版的用户可直接在桌面助手「设置 → 检查更新」一键升级。</sub></p>
+      </td>
+      <td>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.2-win64.zip">📦 Download Full Package (Recommended · Win64.zip)</a></strong><br>
+        Includes the bilingual Desktop Assistant + In-Game Mod + User Guide.</p>
+        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.2-manual.zip">🗂️ Download Manual Archive (Manual.zip)</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">Latest Release Page</a></p>
+        <p><sub>🔄 Already installed? Click <strong>Settings → Check for updates</strong> in the assistant to update directly from GitHub.</sub></p>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
-- **三名同伴**：渡鸦、迅驰、红莲（需 DLC）。另有感染体迅驰、兽形渡鸦两个实验形态。
-- **自然跟随**：用游戏原生的寻路和跑停动作跟着伊芙；掉队时加速追赶，停下后站到两侧不挡镜头，默认可以从同伴身上穿过。快速旅行、换图后自动跟上；伊芙游泳、攀爬、下落时原地等待，过场动画中自动隐藏。
-- **一起战斗**：主动助战、跟随反击、只跟随三种指令。迅驰打出轻重攻击连段，渡鸦、红莲使用各自的招式组合和突进。同伴不会攻击伊芙，不追远处或其他楼层的敌人，被拖远时会自动脱战回到伊芙身边。
-- **原地待命**：一键让全队原地等待，再按一次继续跟随。
-- **图鉴与客串同伴**：收录 143 个角色、555 个款式，支持搜索和分类筛选，任选一个召唤为客串同伴。怪物和 Boss 客串可以用自己的 AI 参战（实验功能）。
-- **生存与数值**：持续回血，伤害与承伤倍率可调。
-- **桌面助手**：小队、图鉴、热键、设置四个页面；热键录制；游戏内操作提示；一键安装、更新、回退和卸载；中文 / English 界面。
-- **轻量**：游戏线程上每次巡检平均约 0.3 ms，不做全局对象扫描。
-
-## 运行环境
-
-- Windows 10 / 11，《剑星》Steam 版（构建号 26123051）
-- SB-UE4SS 1.3
-- Microsoft Edge WebView2 运行时（Windows 11 自带）
-
-## 安装
-
-1. 在 [Releases](../../releases) 下载 `StellarCompanions-<版本>-win64.zip` 并解压到任意文件夹。
-2. 运行 `StellarBladeCompanions.exe`，在“设置”页确认游戏目录，点“安装”。
-3. 启动游戏、读档进入地图即可使用。
-
-手动安装：下载 `StellarCompanions-<版本>-mod.zip`，把其中的 `StellarCompanions` 文件夹放进 `游戏目录\SB\Binaries\Win64\ue4ss\Mods\`，再在同目录的 `mods.txt` 里加一行 `StellarCompanions : 1`。
-
-完整说明见 [使用说明](docs/使用说明.md)，版本变化见 [更新记录](CHANGELOG.md)。
-
-## 默认快捷键
-
-| 操作 | 键盘 | 手柄 |
-|---|---|---|
-| 召唤 / 解散 渡鸦 | F6 | 按住 LB + 十字键左 |
-| 召唤 / 解散 迅驰 | F7 | 按住 LB + 十字键上 |
-| 召唤 / 解散 红莲 | F8 | 按住 LB + 十字键右 |
-| 全体召回到身边 | F9 | 按住 LB + 十字键下 |
-| 全体原地待命 / 继续跟随 | F10 | 按住 LB + Y |
-
-热键在游戏里直接生效，也可以在助手的“热键”页修改。
-
-## 已知限制
-
-- 游戏的怪物 AI 只以伊芙为目标，因此同伴不会受到攻击，头顶也没有血条。
-- 剧情 Boss 战建议先解散同伴。
-- 敌人位于狭窄或高低差较大的地方时，体型较大的同伴有时不会上前。
-- 客串参战是实验功能；飞行或爬墙的角色作为客串时可能频繁传送。
-
-## 从源码构建
-
-需要 Python 3.10+、Windows 自带的 .NET Framework 4.8 编译器、PATH 中的 `texlua`（运行离线测试），以及 Microsoft.Web.WebView2 的 NuGet 包（`.nupkg`）。
-
-```
-python tools/run_tests.py                                     # 离线测试
-python tools/build.py --version 2.2.0 --sdk <WebView2 .nupkg>   # 打包到 dist/
-python tools/dev_deploy.py                                    # 把开发版部署到游戏（自动查找 Steam 中的游戏目录）
-```
-
-| 目录 | 内容 |
-|---|---|
-| `runtime/Scripts/` | 游戏内运行时（UE4SS Lua） |
-| `desktop/` | 桌面助手宿主（C# WinForms + WebView2） |
-| `ui/` | 助手界面 |
-| `tools/` | 构建、部署和测试工具 |
-| `tests/` | 离线测试 |
-
-## 声明
-
-本项目是玩家制作的非官方 MOD，与 SHIFT UP 及 Sony Interactive Entertainment 无关。《剑星》(Stellar Blade) 及其角色、美术素材的权利归各自所有者。
+![Stellar Companions Desktop Assistant](docs/images/squad.png)
 
 ---
 
-## English
+## 中文介绍
 
-Stellar Companions is a companion mod for Stellar Blade on PC. Summon Raven, Tachy and Scarlet to follow EVE and fight alongside her, or pick any of 143 characters from the Codex as a guest companion. Companions use the game's own pathfinding and run/stop animations, and the mod adds three combat stances, a stay/follow command, healing and damage settings, and a bilingual desktop assistant for installing the mod, rebinding hotkeys and tuning each companion.
+让**渡鸦、迅驰、红莲**与伊芙在《剑星》的世界里并肩探索、协同作战；或者打开内置的 **605 单位全角色图鉴**，自由召唤友方助战同伴、敌对挑战 Boss 或野生原生单位。配备原生星环风格的 **中 / 英双语桌面助手**，支持一键安装、GitHub 在线检查更新、版本回退、热键录制与实时属性微调。
 
-Requirements: Stellar Blade on Steam (build 26123051), SB-UE4SS 1.3, Microsoft Edge WebView2. Download the latest package from [Releases](../../releases), run `StellarBladeCompanions.exe` and click "Install" on the Settings page.
+### 核心亮点
 
-This is an unofficial fan-made mod, not affiliated with SHIFT UP or Sony Interactive Entertainment.
+- **三名核心同伴与全形态战斗**：支持渡鸦（人形 / Boss / 兽形）、迅驰（人形 / 感染体）、红莲（Boss，需联动 DLC）。全部形态均配备完整连段、突进招式与原版高欲望 Boss AI 开关。
+- **原生寻路跟随与无阻挡穿透**：使用游戏原生导航与跑停动画自然跟随，落后自动加速追赶，停步分列两侧不挡镜头；伊芙与所有友方同伴之间支持顺畅移动穿透，窄门与混战互不卡位。
+- **三种战术指令与智能防脱缰**：提供 **主动助战 / 跟随反击 / 只跟随** 及一键 **原地待命**；同伴受击即刻还手，在伊芙周围 26–28 米交战圈内积极连攻，超出范围自动收拢归队，不发呆也不跑丢。
+- **全场景无缝衔接**：补给营地休息起身、快速旅行、跨图加载后自动恢复在场小队与友方客串；攀爬、游泳、滑索时原地等待；过场动画自动隐藏。
+- **605 单位图鉴与三种召唤身份**：涵盖人物、怪物、Boss 与无人机/宠物款式，支持搜索与分类筛选：
+  - **友方助战**：最多 **6 名**图鉴同伴同时在场，各自可独立切换“参战 / 只跟随”或单独解散；
+  - **召唤为敌人**：在面前生成原版敌对 AI，随时随地自由对战练刀；
+  - **野生原生**：保留原版阵营与行为逻辑（敌对与野生合计最多 **12 名**共存），支持一键清理。
+- **全按键自定义与双语桌面助手**：11 项键盘快捷键与手柄组合键均可自由录制或单独解绑；支持游戏内顶部操作提示浮窗、持续回血、复活倒计时及伤害 / 承伤倍率调节。
+- **内置官方仓库更新系统**：桌面助手直连本仓库 GitHub Releases，支持 SHA-256 校验的一键在线更新、自动备份与一键回退，零存档污染。
+
+### 运行环境
+
+- Windows 10 / 11（64 位），《剑星》Steam 版（构建号 `26123051`）
+- **SB-UE4SS 1.3**（安装于 `游戏目录\SB\Binaries\Win64\ue4ss`）
+- **Microsoft Edge WebView2 运行时**（Windows 11 系统自带）
+
+### 三步快速安装
+
+1. 点击上方下载 **`StellarCompanions-2.3.2-win64.zip`** 并解压到任意文件夹。
+2. 运行 **`StellarBladeCompanions.exe`**，在 **「设置」** 页确认游戏目录后点击 **「安装」**。
+3. 启动游戏并读档进入场景即可使用（保持桌面助手在后台运行可实时调整参数并显示游戏内提示）。
+
+> **手动安装**：下载 `StellarCompanions-2.3.2-manual.zip`，将其中的 `StellarCompanions` 文件夹解压至 `游戏目录\SB\Binaries\Win64\ue4ss\Mods\`，并在同目录 `mods.txt` 中添加一行 `StellarCompanions : 1`。详细说明请参阅 [使用说明](docs/使用说明.md)。
+
+### 默认快捷键
+
+| 操作 | 键盘默认键 | 手柄默认组合键 |
+|---|---|---|
+| 召唤 / 解散 渡鸦 | `F6` | 按住 `LB` + `十字键左` |
+| 召唤 / 解散 迅驰 | `F7` | 按住 `LB` + `十字键上` |
+| 召唤 / 解散 红莲 | `F8` | 按住 `LB` + `十字键右` |
+| 全体召回到身边 | `F9` | 按住 `LB` + `十字键下` |
+| 全体原地待命 / 继续跟随 | `F10` | 按住 `LB` + `Y` |
+| 全体召唤 / 全体解散 / 切换指令 / 切换穿透 / 图鉴重召与清理 | 可在助手「热键」页录制绑定 | 可在助手「热键」页录制绑定 |
+
+### 使用贴士
+
+- 推进主线剧情专属 Boss 演出战前，建议先解散同伴以免干扰过场演出。
+- 本 MOD 纯运行于内存与独立配置目录，**不修改任何游戏存档文件**，随时可在助手「设置」页一键卸载。
+
+---
+
+## English Guide
+
+**Stellar Companions** brings **Raven, Tachy, and Scarlet** to your side in *Stellar Blade* (PC) to explore and fight alongside EVE—plus a searchable **605-unit Codex** capable of summoning friendly allies, hostile sparring opponents, or wild world spawns. Managed through a sleek **Chinese / English Desktop Assistant** with one-click installation, verified GitHub auto-updates, rollback backups, hotkey recording, and live combat tuning.
+
+### Key Features
+
+- **Three Signature Companions & All Forms**: Summon Raven (Human / Boss / Beast), Tachy (Human / Infected), and Scarlet (Boss, requires DLC). Every form features full attack combos, gap-closers, and an optional high-aggression Vanilla Boss AI mode.
+- **Native Locomotion & Walk-Through Collision**: Companions use *Stellar Blade*'s native pathfinding and run/stop animations, sprint to catch up, step aside when EVE stops so they never block the camera, and let EVE and fellow allies walk cleanly through one another without doorway body-blocking.
+- **Tactical Stances & Smart Combat Leashing**: Switch freely between **Assist**, **Retaliate**, **Follow Only**, and **Hold Position**. Companions immediately fight back when hit, press combos within a 26–28m combat radius around EVE, and automatically regroup when pulled too far away.
+- **Seamless World & Camp Persistence**: Active squad members and friendly Codex guests automatically stay with you across Supply Camp rests, fast travel, and map transitions, wait patiently while EVE climbs or swims, and hide cleanly during cutscenes.
+- **605-Unit Codex (Ally / Enemy / Wild Modes)**: Search and filter 605 characters, Naytibas, Bosses, and variants:
+  - **Friendly Ally**: Keep up to **6 concurrent Codex allies** following EVE, each with individual Fight / Follow-only and Dismiss controls;
+  - **Hostile Enemy**: Spawn any Boss or monster in front of EVE with full hostile AI for on-demand combat practice;
+  - **Wild Native**: Spawn units with their untouched vanilla faction and AI (up to **12 concurrent Enemy / Wild spawns**), with one-click cleanup.
+- **Full Keyboard & Controller Customization**: Record or clear bindings for all 11 actions (keyboard keys and controller modifier combos), customize regen, revival delay, enemy targeting, and damage/defense multipliers, with optional in-game HUD toast notices.
+- **Built-In GitHub Auto-Update & Rollback**: Directly connected to this repository's [GitHub Releases](https://github.com/LingYi-Liang/StellarBladeCompanions/releases) with SHA-256 verification, automatic backup of your previous version, and safe one-click rollback.
+
+### Requirements
+
+- Windows 10 / 11 (64-bit), *Stellar Blade* on Steam (build `26123051`)
+- **SB-UE4SS 1.3** (`<Game Folder>\SB\Binaries\Win64\ue4ss`)
+- **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11)
+
+### Quick Installation
+
+1. Download **`StellarCompanions-2.3.2-win64.zip`** from the download box at the top of this page and extract it anywhere.
+2. Launch **`StellarBladeCompanions.exe`**, verify your game folder on the **Settings** tab, and click **Install**.
+3. Start *Stellar Blade* and load into any save—keep the assistant open if you want live tuning or in-game hotkey notices.
+
+> **Manual Installation**: Extract `StellarCompanions` from `StellarCompanions-2.3.2-manual.zip` into `<Game Folder>\SB\Binaries\Win64\ue4ss\Mods\` and add `StellarCompanions : 1` to `mods.txt` in that same `Mods` folder.
+
+### Default Hotkeys
+
+| Action | Keyboard | Controller |
+|---|---|---|
+| Summon / Dismiss Raven | `F6` | Hold `LB` + `D-Pad Left` |
+| Summon / Dismiss Tachy | `F7` | Hold `LB` + `D-Pad Up` |
+| Summon / Dismiss Scarlet | `F8` | Hold `LB` + `D-Pad Right` |
+| Recall All to EVE | `F9` | Hold `LB` + `D-Pad Down` |
+| Hold Position / Resume Follow | `F10` | Hold `LB` + `Y` |
+| Summon All / Dismiss All / Cycle Stance / Walk-Through / Codex Repeat & Clear | Bindable on the **Hotkeys** tab | Bindable on the **Hotkeys** tab |
+
+---
+
+## Build from Source / 从源码构建
+
+Requires Python 3.10+, .NET Framework 4.8 (`csc.exe` included with Windows), `texlua` on `PATH` (for offline Lua unit tests), and the `Microsoft.Web.WebView2` NuGet `.nupkg` archive.
+
+```bash
+python tools/run_tests.py                                      # Run offline unit tests
+python tools/build.py --version 2.3.2 --sdk <WebView2 .nupkg>  # Build release archives into dist/
+```
+
+| Folder / 目录 | Contents / 说明 |
+|---|---|
+| `runtime/Scripts/` | In-game UE4SS Lua runtime / 游戏内 Lua 运行时 |
+| `desktop/` | C# WinForms + WebView2 desktop host & GitHub updater / 桌面助手宿主与更新器 |
+| `ui/` | Bilingual desktop interface / 中英双语前端界面 |
+| `tools/` | Packaging & test runners / 构建与测试脚本 |
+| `tests/` | Offline Lua, Python, C#, and UI test suites / 自动化测试套件 |
+
+## Disclaimer / 声明
+
+本项目是玩家制作的非官方开源 MOD，与 SHIFT UP 及 Sony Interactive Entertainment 无关。《剑星》(Stellar Blade) 及其角色、名称与美术素材的相关权利归各自所有者所有。
+
+This is an unofficial fan-made mod and is not affiliated with or endorsed by SHIFT UP or Sony Interactive Entertainment. *Stellar Blade* and all related characters and assets are trademarks and property of their respective owners.

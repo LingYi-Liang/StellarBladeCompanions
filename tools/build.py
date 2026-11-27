@@ -26,10 +26,13 @@ SDK_FILES = (
 UI_FILES = (
     "index.html", "tokens.css", "style.css", "pages.css", "app.js", "config.js",
     "mock-runtime.js", "pages.js", "squad.js", "combat-data.js", "codex-data.js", "codex.js",
+    "assets/stellar-blade.ico",
     "portraits/icon_npc_raven.webp",
     "portraits/icon_npc_tachynpc.webp", "portraits/icon_npc_scarlet.webp",
 )
-FRAMEWORK = Path(os.environ.get("WINDIR", "C:/Windows")) / "Microsoft.NET/Framework64/v4.0.30319"
+WINDOWS = Path(os.environ.get("WINDIR", "C:/Windows"))
+FRAMEWORK = WINDOWS / "Microsoft.NET/Framework64/v4.0.30319"
+DESKTOP_RELEASES = ROOT / "local-diagnostics" / "desktop-releases"
 DEFAULT_SDK = Path(os.environ.get(
     "STELLAR_COMPANIONS_WEBVIEW2_SDK",
     Path.home() / ".nuget" / "packages" / "microsoft.web.webview2" / "1.0.4191.47" / SDK_NAME,
@@ -40,6 +43,9 @@ CONFIG = """<?xml version="1.0" encoding="utf-8"?>
   <startup>
     <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.8" />
   </startup>
+  <runtime>
+    <AppContextSwitchOverrides value="Switch.System.Net.DontEnableSchUseStrongCrypto=false;Switch.System.Net.DontEnableSystemDefaultTlsVersions=false" />
+  </runtime>
   <System.Windows.Forms.ApplicationConfigurationSection>
     <add key="DpiAwareness" value="PerMonitorV2" />
   </System.Windows.Forms.ApplicationConfigurationSection>
@@ -78,11 +84,13 @@ def https(value: str) -> str:
     return value
 
 
-def make_archive(path: Path, folder: Path, prefix: str = "") -> str:
+def make_archive(path: Path, folder: Path, prefix: str = "", *, runtime_dir: bool = False) -> str:
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
         for member in sorted(folder.rglob("*")):
             if member.is_file():
                 archive.write(member, prefix + member.relative_to(folder).as_posix())
+            elif runtime_dir and member.name == "Runtime":
+                archive.writestr(prefix + member.relative_to(folder).as_posix() + "/", b"")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="ascii")
     return digest
@@ -109,7 +117,7 @@ def compile_panel(stage: Path, sdk_path: Path) -> None:
     subprocess.run([
         str(FRAMEWORK / "csc.exe"), "/nologo", "/target:winexe", "/platform:x64",
         "/optimize+", "/utf8output", "/codepage:65001", f"/out:{exe}",
-        f"/win32manifest:{manifest}",
+        f"/win32manifest:{manifest}", f"/win32icon:{stage / 'ui' / 'assets' / 'stellar-blade.ico'}",
         *[f"/r:{ref}.dll" for ref in refs],
         f"/r:{stage / 'Microsoft.Web.WebView2.Core.dll'}",
         f"/r:{stage / 'Microsoft.Web.WebView2.WinForms.dll'}",
@@ -138,6 +146,7 @@ def copy_mod(source: Path, payload: Path, version: str) -> None:
     if not match:
         raise ValueError("BUILD_VERSION is missing in runtime/Scripts/main.lua.")
     main.write_bytes(content[:match.start(1)] + version.encode("ascii") + content[match.end(1):])
+    (payload / "Runtime").mkdir()
     (payload / "enabled.txt").touch()
     write_metadata(payload / "version.json", {"product": MOD_NAME, "version": version})
 
@@ -164,13 +173,15 @@ def build(args: argparse.Namespace) -> None:
     if not args.sdk.is_file():
         raise FileNotFoundError(f"Pass --sdk pointing to a cached WebView2 SDK .nupkg: {args.sdk}")
 
-    output = args.out.resolve()
+    update_desktop = getattr(args, "update_desktop", False)
+    output = (args.out or (DESKTOP_RELEASES if update_desktop else ROOT / "dist")).resolve()
     output.mkdir(parents=True, exist_ok=True)
     label = f"{MOD_NAME}-{version}"
     app_folder = output / label
     update_name = f"{label}-mod.zip"
     full_name = f"{label}-win64.zip"
-    archive_names = (update_name, f"{update_name}.sha256", full_name, f"{full_name}.sha256")
+    manual_name = f"{label}-manual.zip"
+    archive_names = tuple(item for name in (update_name, manual_name, full_name) for item in (name, name + ".sha256"))
     update_manifest = f"{label}-update.json"
     artifact_names = archive_names + ((update_manifest,) if args.mod_url else ())
     for name in (label, *artifact_names):
@@ -202,7 +213,8 @@ def build(args: argparse.Namespace) -> None:
         compile_panel(stage, args.sdk)
 
         update_hash = make_archive(work / update_name, payload)
-        make_archive(work / full_name, stage, label + "/")
+        make_archive(work / manual_name, payload, MOD_NAME + "/", runtime_dir=True)
+        make_archive(work / full_name, stage, label + "/", runtime_dir=True)
         if args.mod_url:
             write_metadata(work / update_manifest, {
                 "version": version,
@@ -216,13 +228,22 @@ def build(args: argparse.Namespace) -> None:
     print(app_folder)
     print(output / full_name)
     print(output / update_name)
+    shortcut_script = ROOT / "tools" / "Update-DesktopShortcut.ps1"
+    if (update_desktop or output == DESKTOP_RELEASES.resolve()) and shortcut_script.is_file():
+        subprocess.run([
+            str(WINDOWS / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+            "-NoProfile", "-NonInteractive", "-File", str(shortcut_script),
+            "-PackageDirectory", str(app_folder), "-RestartRunning",
+        ], check=True)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Release version (defaults to the version in version.json)")
     parser.add_argument("--sdk", type=Path, default=DEFAULT_SDK)
-    parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument("--out", type=Path, help="Output directory (defaults to dist, or desktop-releases for local delivery)")
+    parser.add_argument("--update-desktop", action="store_true",
+                        help="Point the user's desktop shortcut at the completed build and refresh an open assistant")
     parser.add_argument("--update-feed", type=https, help="HTTPS URL of the update manifest")
     parser.add_argument("--mod-url", type=https, help="HTTPS URL of this version's mod ZIP")
     build(parser.parse_args())

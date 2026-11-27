@@ -28,6 +28,33 @@ namespace StellarBladeCompanions
             return ParseVersion(stamp.version).ToString();
         }
 
+        // Old local deployments predate the product field. Verify their stamp and script identity.
+        public static string ReadInstalled(string folder)
+        {
+            var version = Read(folder);
+            if (version != null) return version;
+            string path = Path.Combine(folder, "version.json");
+            if (!File.Exists(path)) return null;
+            var fields = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(Disk.Read(path, 4096));
+            string build, revision, date;
+            DateTimeOffset when;
+            if (fields == null || fields.ContainsKey("product") || !fields.TryGetValue("version", out version)
+                || !fields.TryGetValue("build", out build) || (build != "dev" && build != "release")
+                || !fields.TryGetValue("git", out revision) || !Regex.IsMatch(revision ?? "", @"\A[0-9a-f]{7,64}\z")
+                || !fields.TryGetValue("deployedAt", out date) || !DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out when)) return null;
+            string scripts = Path.Combine(folder, "Scripts");
+            if (!File.Exists(Path.Combine(scripts, "sc_companions.lua")) || !File.Exists(Path.Combine(scripts, "sc_bridge.lua"))
+                || !File.Exists(Path.Combine(scripts, "main.lua"))) return null;
+            string entry = Disk.Read(Path.Combine(scripts, "main.lua"), 65536);
+            if (!entry.Contains("local BUILD_FLAVOR = \"" + build + "\"")
+                || !entry.Contains("local BUILD_VERSION = \"" + version + "\"")
+                || !entry.Contains("require(\"sc_companions\")")) return null;
+            if (build == "dev" && version.EndsWith("-dev", StringComparison.Ordinal))
+                version = version.Substring(0, version.Length - 4);
+            return ParseVersion(version).ToString();
+        }
+
         public static Version ParseVersion(string value)
         {
             Version version;
@@ -55,11 +82,23 @@ namespace StellarBladeCompanions
 
     sealed class UpdateClient : IDisposable
     {
-        const int MaxManifest = 32 * 1024;
+        const int MaxManifest = 256 * 1024;
         const int MaxArchive = 16 * 1024 * 1024;
         readonly HttpClient http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         readonly string manifestUrl;
 
+        public const string OfficialFeed = "https://api.github.com/repos/LingYi-Liang/StellarBladeCompanions/releases/latest";
+        sealed class ReleaseAsset
+        {
+            public string name { get; set; }
+            public string browser_download_url { get; set; }
+            public string digest { get; set; }
+        }
+        sealed class Release
+        {
+            public string tag_name { get; set; }
+            public ReleaseAsset[] assets { get; set; }
+        }
         public bool Configured { get { return !String.IsNullOrWhiteSpace(manifestUrl); } }
 
         public UpdateClient(string manifestUrl)
@@ -115,10 +154,27 @@ namespace StellarBladeCompanions
             throw new InvalidDataException("The update server redirected too many times.");
         }
 
+        internal static UpdateOffer ParseOffer(string content, bool official)
+        {
+            var json = new JavaScriptSerializer();
+            if (!official) return json.Deserialize<UpdateOffer>(content);
+            var release = json.Deserialize<Release>(content);
+            if (release == null || release.tag_name == null || !release.tag_name.StartsWith("v", StringComparison.Ordinal))
+                throw new InvalidDataException("The release has no version tag.");
+            string version = PackageStamp.ParseVersion(release.tag_name.Substring(1)).ToString();
+            string name = Game.ModName + "-" + version + "-mod.zip";
+            var asset = (release.assets ?? new ReleaseAsset[0]).SingleOrDefault(item => item.name == name);
+            if (asset == null || asset.digest == null || !asset.digest.StartsWith("sha256:", StringComparison.Ordinal))
+                throw new InvalidDataException("The official release has no verified mod package.");
+            var offer = new UpdateOffer { version = version, url = asset.browser_download_url, sha256 = asset.digest.Substring(7) };
+            offer.Validate();
+            return offer;
+        }
+
         public async Task<UpdateOffer> Check()
         {
             var bytes = await Download(manifestUrl, MaxManifest).ConfigureAwait(false);
-            var offer = new JavaScriptSerializer().Deserialize<UpdateOffer>(System.Text.Encoding.UTF8.GetString(bytes));
+            var offer = ParseOffer(Encoding.UTF8.GetString(bytes), manifestUrl == OfficialFeed);
             if (offer == null) throw new InvalidDataException("The update manifest is empty.");
             offer.Validate();
             return offer;
@@ -272,11 +328,13 @@ namespace StellarBladeCompanions
             return attempt < MoveAttempts && Directory.Exists(source) && !Directory.Exists(destination);
         }
 
-        static string VerifiedVersion(string folder)
+        static string VerifiedVersion(string folder, bool installed = true)
         {
             PlainPath(folder);
             PlainPath(Path.Combine(folder, "version.json"));
-            var version = PackageStamp.Read(folder);
+            PlainPath(Path.Combine(folder, "Scripts"));
+            PlainPath(Path.Combine(folder, "Scripts", "main.lua"));
+            var version = installed ? PackageStamp.ReadInstalled(folder) : PackageStamp.Read(folder);
             if (version == null || !File.Exists(Path.Combine(folder, "Scripts", "main.lua")))
                 throw new InvalidDataException("The existing folder could not be identified as a Stellar Companions installation.");
             foreach (var file in Files(folder)) { }
@@ -328,7 +386,18 @@ namespace StellarBladeCompanions
             {
                 if (!Directory.Exists(target)) return;
                 VerifiedVersion(target);
-                ReplaceBackup(target, previous);
+                // Preserve the prior registration if the backup rotation fails.
+                string mods = Path.GetDirectoryName(target);
+                string registration = Path.Combine(mods, "mods.txt");
+                PlainPath(registration);
+                string original = File.Exists(registration) ? new UTF8Encoding(false, true).GetString(File.ReadAllBytes(registration)) : null;
+                WriteRegistration(mods, false);
+                try { ReplaceBackup(target, previous); }
+                catch
+                {
+                    if (original != null) Disk.WriteAtomic(registration, original);
+                    throw;
+                }
             });
         }
 
@@ -354,7 +423,7 @@ namespace StellarBladeCompanions
                 try
                 {
                     fill(stage);
-                    if (VerifiedVersion(stage) != PackageStamp.ParseVersion(version).ToString())
+                    if (VerifiedVersion(stage, false) != PackageStamp.ParseVersion(version).ToString())
                         throw new InvalidDataException("The package has a mismatched version.");
                     File.WriteAllText(Path.Combine(stage, "enabled.txt"), "");
                     Directory.CreateDirectory(Path.Combine(stage, "Runtime"));
@@ -388,7 +457,7 @@ namespace StellarBladeCompanions
             }
         }
 
-        static void EnableRegistration(string mods)
+        static void WriteRegistration(string mods, bool enabled)
         {
             var path = Path.Combine(mods, "mods.txt");
             PlainPath(path);
@@ -398,7 +467,9 @@ namespace StellarBladeCompanions
             var body = hasBom ? input.Substring(1) : input;
             const string entry = "StellarCompanions : 1";
             string updated;
-            if (Registration.IsMatch(body))
+            if (!enabled)
+                updated = Regex.Replace(body, Registration.ToString() + @"(?:\r?\n|$)", "", Registration.Options);
+            else if (Registration.IsMatch(body))
                 updated = Registration.Replace(body, entry);
             else
             {
@@ -427,7 +498,7 @@ namespace StellarBladeCompanions
             {
                 MoveDirectory(incoming, target);
                 moved = true;
-                EnableRegistration(Path.GetDirectoryName(target));
+                WriteRegistration(Path.GetDirectoryName(target), true);
             }
             catch
             {

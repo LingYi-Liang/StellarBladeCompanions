@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
 <title>Stellar Companions</title>
+<link rel="icon" type="image/x-icon" href="assets/stellar-blade.ico">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="pages.css">
@@ -21,7 +22,7 @@
 <div class="app">
   <header class="top panel">
     <div class="title-drag" aria-hidden="true"></div>
-    <div class="brand"><div class="glyph"><i></i></div><div><b>Stellar Companions</b><small id="brand-sub">SQUAD LINK · 剑星同伴</small></div></div>
+    <div class="brand"><img class="brand-icon" src="assets/stellar-blade.ico" width="32" height="32" alt=""><div><b>Stellar Companions</b><small id="brand-sub">SQUAD LINK · 剑星同伴</small></div></div>
     <nav class="tabs" role="tablist" aria-label="页面">
       <button id="tab-squad" role="tab" type="button" data-page="squad" aria-controls="squad-page" aria-selected="true">小队</button>
       <button id="tab-codex" role="tab" type="button" data-page="codex" aria-controls="codex-page" aria-selected="false" tabindex="-1">图鉴</button>
@@ -48,6 +49,7 @@
           <button class="ghost" type="button" data-dismiss-guest></button>
         </div>
       </div>
+      <div id="squad-guests-extra" class="guest-extra-list" hidden></div>
       <div class="all">
         <button class="ghost" type="button" data-all="summon_all">全体召唤</button>
         <button class="ghost" type="button" data-all="recall_all">全体召回</button>
@@ -74,6 +76,12 @@
           <button type="button" data-section="monster" aria-pressed="false">怪物</button>
           <button type="button" data-section="boss" aria-pressed="false">Boss</button>
         </div>
+        <div id="codex-roles" class="seg" role="group" aria-label="召唤身份">
+          <button type="button" data-role="ally" aria-pressed="true">友方助战</button>
+          <button type="button" data-role="enemy" aria-pressed="false">召唤为敌人</button>
+          <button type="button" data-role="wild" aria-pressed="false">野生原生</button>
+        </div>
+        <button id="codex-clear" class="ghost" type="button" hidden>清理召唤物</button>
       </div>
     </div>
     <div id="codex-grid" class="grid codex-grid"></div>

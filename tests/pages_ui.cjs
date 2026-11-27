@@ -73,14 +73,25 @@ async function checkPages(browser) {
     return keys.keyboard.raven === "F6" && keys.gamepad.modifier === "Gamepad_LeftShoulder" &&
       keys.keyboard.hold_all === "F10" && keys.gamepad.hold_all === "Gamepad_FaceButton_Top";
   });
+  const cycleKey = page.locator('[data-bind="keyboard:cycle_stance"]');
+  assert.equal(await cycleKey.locator("kbd").textContent(), "未设置");
+  await cycleKey.click();
+  await page.keyboard.press("KeyG");
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("stellar-mock-config"))?.keys.keyboard.cycle_stance === "G");
+  assert.equal(await cycleKey.locator("kbd").textContent(), "G");
+  await page.locator('[data-clear-bind="keyboard:cycle_stance"]').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("stellar-mock-config"))?.keys.keyboard.cycle_stance === "None");
+  assert.equal(await cycleKey.locator("kbd").textContent(), "未设置");
 
   await page.locator("#tab-settings").click();
   assert.equal(await page.locator('[data-operation="update"]').isDisabled(), true);
   const restoreSquad = page.getByRole("switch", { name: "恢复上次小队" });
   const passThrough = page.getByRole("switch", { name: "同伴可穿透" });
+  const nativeAi = page.getByRole("switch", { name: "原版高攻 AI" });
   const notices = page.getByRole("switch", { name: "游戏内提示" });
   assert.equal(await restoreSquad.getAttribute("aria-checked"), "false");
   assert.equal(await passThrough.getAttribute("aria-checked"), "true");
+  assert.equal(await nativeAi.getAttribute("aria-checked"), "true");
   assert.equal(await notices.getAttribute("aria-checked"), "true");
   await page.getByText("同伴不会挡住伊芙，伊芙可以直接穿过她们。", { exact: true }).waitFor();
   const npc = page.getByRole("button", {name: "同伴会被敌人攻击（默认）"});

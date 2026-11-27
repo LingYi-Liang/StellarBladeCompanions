@@ -77,6 +77,7 @@ end
 do
     local f, o = fixture()
     o.moveStatus = 3
+    f:applied({name = "moveToActor"}, true, o.now)
     o.runSpeed, o.catchSpeed, o.originalSpeed, o.speed = 520, 760, 500, 500
     local function checkSpeed(expected)
         local _, actions = f:step(o)
@@ -230,13 +231,20 @@ end
 
 local function expectWarp(f, o, reason, offscreen)
     local state, actions = f:step(o)
-    assert(state == "regrouping" and #actions == 1 and actions[1].name == "warp")
-    assert(actions[1].reason == reason and actions[1].offscreen == offscreen)
-    return actions[1]
+    local warp = actions[#actions]
+    assert(state == "regrouping" and warp.name == "warp")
+    assert(warp.reason == reason and warp.offscreen == offscreen)
+    if o.installed ~= "passive" then
+        assert(#actions == 2 and actions[1].name == "installTree" and actions[1].argument == "passive")
+    else
+        assert(#actions == 1)
+    end
+    return warp
 end
 
 do
     local f, o = fixture()
+    o.battleMode, o.installed = "passive", "passive"
     o.position = point(3000)
     f:applied(expectMove(f, o, 220), true, o.now)
     o.now, o.position, o.moveStatus = 0.1, point(3001), 3
@@ -270,13 +278,16 @@ do
     f:travel(o.now)
     o.now = 0.999
     local state, actions = f:step(o)
-    assert(state == "following" and #actions == 0, "the existing travel delay takes priority")
+    assert(state == "following" and #actions == 1 and actions[1].name == "installTree"
+        and actions[1].argument == "passive", "disengage during the travel delay without warping yet")
+    o.installed = "passive"
     o.now = 1
     local warp = expectWarp(f, o, "eve_travel", false)
     f:applied(warp, true, o.now)
     o.now, o.position, o.moveStatus = 1.1, point(0), 0
     state, actions = f:step(o)
-    assert(state == "idle" and #actions == 0)
+    assert(state == "idle" and #actions == 1 and actions[1].name == "installTree"
+        and actions[1].argument == "assist", "restore command after arriving")
 end
 
 do
@@ -368,12 +379,12 @@ do
 end
 
 do
-    -- While EVE fights, companions stay free within 12 m and do not side-step.
+    -- While EVE fights, companions stay free within 26 m and do not side-step.
     local f, o = fixture()
-    o.eveBattle, o.position = true, point(1000)
+    o.eveBattle, o.position = true, point(2600)
     local _, actions = f:step(o)
     assert(#actions == 0, "within the battle roam radius")
-    o.position = point(1001)
+    o.position = point(2601)
     expectMove(f, o, 220)
     local g, p = fixture()
     p.eveBattle, p.eveVelocity, p.position = true, point(0), point(100)
@@ -404,9 +415,103 @@ do
     -- For 3 s after the summon, a boss entrance does not count as a fight.
     local f, o = fixture()
     o.claimedAt, o.now, o.position, o.skill, o.moveType = 0, 1, point(550), true, 5
+    local entranceState, entranceActions = f:step(o)
+    assert(entranceState == "following" and #entranceActions == 0, "let the real entrance finish")
+    o.now, o.skill = 1.25, false
     expectMove(f, o, 220)
     local g, p = fixture()
     p.claimedAt, p.now, p.position, p.skill = 0, 3.1, point(550), true
     local state, actions = g:step(p)
     assert(state == "fighting" and #actions == 0, "after the grace a skill holds the companion")
+end
+
+do
+    local f, o = fixture()
+    o.battleMode, o.installed, o.eveBattle = "passive", "passive", true
+    o.position = point(600)
+    expectMove(f, o, 220)
+end
+
+do
+    local f, o = fixture()
+    o.battleMode, o.installed = "passive", "passive"
+    for i = 0, 24 do
+        o.now = i / 4
+        o.eve, o.position = point(1100 + 125 * i), point(125 * i)
+        local _, actions = f:step(o)
+        for _, a in ipairs(actions) do
+            assert(a.name ~= "warp", "constant separation between two runners is not a stall")
+            if a.name == "moveToActor" then
+                f:applied(a, true, o.now)
+                o.moveStatus = 3
+            end
+        end
+    end
+end
+
+do
+    local f, o = fixture()
+    o.position, o.now, o.skill = point(3100), 4, true
+    local _, actions = f:step(o)
+    assert(#actions == 0, "a native skill is still moving the actor")
+    o.now, o.skill = 4.25, false
+    local _, finished = f:step(o)
+    assert(finished[#finished].name == "warp", "distance rescue resumes after the skill")
+end
+
+do
+    local f, o = fixture()
+    o.position = point(50, 0, 450)
+    local _, actions = f:step(o)
+    assert(actions[1].name == "installTree" and actions[1].argument == "passive")
+    assert(actions[2].name == "moveToActor", "regroup before acquiring enemies on another floor")
+end
+
+do
+    local f, o = fixture()
+    f.catching = true
+    o.position, o.moveStatus = point(1100), 3
+    o.runSpeed, o.catchSpeed, o.originalSpeed, o.speed = 520, 760, 500, 760
+    local state, actions = f:step(o)
+    assert(state == "fighting" and #actions == 1)
+    assert(actions[1].name == "setSpeed" and actions[1].argument == 520, "use normal speed for a combat approach")
+end
+
+-- Assist mode with a valid locked enemy roams proactively without EVE being in battle,
+-- and changing follow distance tier resets stationary side-step state immediately.
+do
+    local f, o = fixture()
+    o.eveBattle, o.battleMode, o.installed, o.hasEnemy = false, "assist", "assist", true
+    o.position, o.now = point(550), 4
+    local state, actions = f:step(o)
+    assert(state == "fighting" and #actions == 0, "proactive assist lock must not be pulled back to EVE mid-approach")
+
+    o.hasEnemy, o.battleMode, o.installed = false, "passive", "passive"
+    o.position, o.eveVelocity, o.yaw = point(200), {X = 0, Y = 0}, 0
+    f:step(o)
+    o.now = 5.2
+    local _, standActions = f:step(o)
+    assert(#standActions == 1 and standActions[1].reason == "stand")
+    f:applied(standActions[1], true, o.now)
+    o.settings.follow = "far"
+    o.now = 5.6
+    local _, repositionActions = f:step(o)
+    assert(#repositionActions == 1 and repositionActions[1].reason == "stand", "tier change triggers immediate reposition")
+
+    -- Active combat expands the fighting arena to 28m and recovers from combat regroup in 1.2s without 6s penalty.
+    local cf, co = fixture()
+    co.eveBattle, co.inCombat, co.battleMode, co.installed = true, true, "native", "native"
+    co.position, co.now = point(2200), 10
+    local cState, cActions = cf:step(co)
+    assert(cState == "fighting" and #cActions == 0 and not cf:isRegrouping(), "22m lunge stays in combat without regrouping")
+    co.position, co.now = point(2900), 10.5
+    cState, cActions = cf:step(co)
+    assert(cActions[1].name == "installTree" and cActions[1].argument == "passive" and cActions[1].reason == "enterRegroup")
+    cf:applied(cActions[1], true, co.now)
+    co.installed = "passive"
+    co.position, co.now = point(1150), 11.8
+    cState, cActions = cf:step(co)
+    assert(cActions[1].name == "installTree" and cActions[1].argument == "native", "combat regroup resumes in 1.2s at 11.5m")
+    cf:applied(cActions[1], true, co.now)
+    assert(not cf:isRegrouping())
 end

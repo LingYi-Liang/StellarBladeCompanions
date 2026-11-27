@@ -43,7 +43,7 @@ function Override.snapshot(path, data, key, fields, expectedId)
     local row = Override.row(data, key, expectedId)
     local original = {}
     for _, field in ipairs(fields) do original[field[1]] = read(row, field) end
-    return {path = path, data = data, key = key, id = Override.number(row.ID), fields = fields, original = original}
+    return {path = path, data = data, key = key, id = Override.number(row.ID), fields = fields, original = original, applied = {}}, row
 end
 
 local function verify(edit, values, applying)
@@ -68,7 +68,10 @@ function Override.apply(env, edit, values)
     local row = Override.row(edit.data, edit.key, edit.id)
     for _, field in ipairs(edit.fields) do
         local value = values[field[1]]
-        if value ~= nil and read(row, field) ~= value then write(env, row, field, value) end
+        if value ~= nil and read(row, field) ~= value then
+            edit.applied[field[1]] = value
+            write(env, row, field, value)
+        end
     end
     verify(edit, values, true)
 end
@@ -77,22 +80,31 @@ function Override.restore(env, edit)
     local ok, reason = pcall(function()
         edit.data = Override.data(env, edit.path, edit.data)
         local row = Override.row(edit.data, edit.key, edit.id)
-        local errors = {}
+        local failures = {}
         for _, field in ipairs(edit.fields) do
-            local value = edit.original[field[1]]
-            if value ~= nil then
-                local readable, current = pcall(read, row, field)
-                if not readable or current ~= value then
-                    local written, writeError = pcall(write, env, row, field, value)
-                    if not written then errors[#errors + 1] = tostring(writeError) end
+            local name = field[1]
+            local original = edit.original[name]
+            -- Old soft-reload snapshots predate the per-field write journal.
+            local touched = edit.applied == nil or edit.applied[name] ~= nil
+            if original ~= nil and touched then
+                local reverted, failure = pcall(function()
+                    local current = read(row, field)
+                    local expected = edit.applied and edit.applied[name]
+                    if current ~= original and (expected == nil or current == expected
+                        or (field[2] == "stat" and current == string.unpack("f", string.pack("f", expected)))) then
+                        write(env, row, field, original)
+                        local fresh = Override.row(edit.data, edit.key, edit.id)
+                        assert(read(fresh, field) == original, edit.key .. "." .. name .. " restore mismatch")
+                    end
+                end)
+                if reverted then
+                    if edit.applied then edit.applied[name] = nil end
+                else
+                    failures[#failures + 1] = tostring(failure)
                 end
             end
         end
-        local verified, readError = pcall(verify, edit, edit.original)
-        if not verified then
-            errors[#errors + 1] = tostring(readError)
-            error(table.concat(errors, " | "), 0)
-        end
+        assert(#failures == 0, table.concat(failures, ", "))
     end)
     if not ok then return nil, reason end
     return true

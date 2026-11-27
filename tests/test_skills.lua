@@ -149,7 +149,7 @@ do
     assert(#audit:audit(spec) == 0 and not table.concat(reads):find(":", 1, true))
     assert(messages["skill-audit:fixture"]:find("table unavailable", 1, true))
     live.SkillActiveStepTable = true
-    assert(#audit:audit(spec) == 0)
+    assert(#audit:audit(spec) == 3)
     filters.Enemy.TargetType = 6
     assert(#Skills.new(env, log):audit(spec) == 0)
     assert(messages["skill-audit:fixture"]:find("Enemy filter could not be confirmed", 1, true))
@@ -192,3 +192,27 @@ do
 end
 
 print("skills ok")
+
+-- A cold step table is indexed across pumps; all filtering still uses live rows.
+do
+    local spec, _, steps, _, _, _, env, log = fixture()
+    local mainThread = coroutine.running()
+    local lookup, write = env.StaticFindObject, log.write
+    env.StaticFindObject = function(path)
+        assert(coroutine.running() == mainThread, "UE4SS lookup escaped its registered state")
+        return lookup(path)
+    end
+    log.write = function(...)
+        assert(coroutine.running() == mainThread, "UE4SS logging escaped its registered state")
+        return write(...)
+    end
+    for i = 1, 2048 do steps["Other_Unit_Skill" .. i] = step() end
+    local audit = Skills.new(env, log)
+    local approved, polls
+    for i = 1, 100 do
+        approved = audit:prepare(spec)
+        if approved then polls = i; break end
+    end
+    assert(polls and polls > 1 and #approved == 3)
+    assert(audit:prepare(spec) == approved)
+end

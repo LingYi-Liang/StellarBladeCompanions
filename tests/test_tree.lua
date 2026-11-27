@@ -77,13 +77,15 @@ local function fixture(broken)
         return f.classes[path]
     end
 
-    f.brain = object({ class = StaticFindObject("/Script/SB.SBBehaviorTreeComponent") })
+    f.brain = object({ class = StaticFindObject("/Script/SB.SBBehaviorTreeComponent"),
+        IsRunning = function() return f.currentTree ~= nil end })
     f.controller = object({
         class = StaticFindObject("/Script/SB.SBAIController"),
         BrainComponent = object({}),
         RunBehaviorTree = function(self, tree)
             assert(self.BrainComponent == f.brain)
-            assert(tree == (f.nativeTree or f.latestTree) and tree.RootNode ~= nil)
+            assert((tree == f.nativeTree or tree:IsA(f.classes["/Script/AIModule.BehaviorTree"])) and tree.RootNode ~= nil)
+            if broken ~= "run" then f.currentTree = tree end
             f.events[#f.events + 1] = "RunBehaviorTree"
             f.starts = f.starts + 1
             return broken ~= "run"
@@ -146,6 +148,7 @@ local function fixture(broken)
             if broken == "scalar" and key == "DistanceOfApproach" then return false end
             if broken == "broken_path" and key == "bCheckBrokenPath" then return false end
             if broken == "root" and key == "RootNode" then return false end
+            if broken == "relation" and key == "TargetRelation" then return false end
             if key == "KeyName" then
                 local text = value:ToString()
                 fields[key] = name(broken == "timer_key" and "None" or text)
@@ -173,7 +176,7 @@ end
 local function checkIdle(child)
     local wait = child.ChildTask
     assert(wait.class.path == "/Script/SB.SBBTTask_SbWait")
-    assert(wait.label == "SC_Idle" and wait.WaitTime == 0.25 and wait.bReturnSucceeded == true)
+    assert(wait.label == "SC_Idle" and math.abs(wait.WaitTime - 0.1) < 0.00001 and wait.bReturnSucceeded == true)
     assert(child.Decorators:GetArrayNum() == 0)
 end
 
@@ -203,6 +206,7 @@ end
 local function checkTarget(child, hpCompare)
     local alive = assert(decorator(child, "SbIsAlive"), "Missing target alive guard")
     local stat = assert(decorator(child, "SbCheckActorStat", hpCompare), "Missing MaxHP guard")
+    assert(decorator(child, "SbCheckTarget").TargetRelation == 2, "recheck native enemy relation")
     assert(alive.ActorType == 1 and alive.CheckType == 0 and stat.ActorType == 1)
     assert(stat.CheckStat == 2 and stat.CheckValue == 10 and stat.bRateValue == false)
 end
@@ -223,20 +227,21 @@ local function checkMove(child, approach)
     assert(move.MoveState == 2 and move.DistanceOfApproach == approach and move.bSubTarget == false)
     assert(move.bCheckBrokenPath == true and move.bBackgroundTask == false)
     checkTarget(child, 4)
-    checkDistance(child, 800, 3)
+    checkDistance(child, 2600, 3)
 end
 
 local function checkHit(child, skill, range, postStep)
     local task = checkTask(child, "SbUseSkill")
     assert(task.SkillName:GetArrayNum() == 1 and task.SkillName[1]:ToString() == skill)
     assert(task.bSubTarget == false and task.bUseSkillCommand == true and task.SkillComboType == 1)
-    assert(task.bUsePostStep == postStep)
+    assert(task.bUsePostStep == postStep and task.bAutoTarget == false)
     checkTarget(child, 4)
     checkDistance(child, range, 3)
 end
 
 local function checkDash(initChild, dashChild, skill, min, cooldown)
     checkTarget(initChild, 4)
+    checkDistance(initChild, 2600, 3)
     local sentinel = assert(decorator(initChild, "SbBlackboard", 0))
     assert(sentinel.ActorType == 0 and sentinel.VarType == 0 and sentinel.IntValue == 0)
     assert(sentinel.KeyName:ToString() == "SC_DashInitialized")
@@ -244,18 +249,22 @@ local function checkDash(initChild, dashChild, skill, min, cooldown)
     local reset = checkTask(init[1], "SbUseableTimeReset")
     local mark = checkTask(init[2], "SbBlackboard")
     assert(reset.KeyName:ToString() == "SC_Timer_Dash")
-    assert(reset.SetInitialTimeValue == 2 and reset.SetCycleTimeValue == cooldown)
+    assert(math.abs(reset.SetInitialTimeValue - 0.5) < 0.00001 and reset.SetCycleTimeValue == cooldown)
     assert(mark.KeyName:ToString() == sentinel.KeyName:ToString())
     assert(mark.VarType == 0 and mark.IntValue == 1 and mark.bReturnSucceeded == true)
 
+    checkTarget(dashChild, 4)
+    checkDistance(dashChild, 2600, 3)
+    checkDistance(dashChild, min, 5)
+    local ready = assert(decorator(dashChild, "SbUseableTime"), "a cooling dash must not start an approach")
+    assert(ready.KeyName:ToString() == reset.KeyName:ToString())
     local dash = checkComposite(dashChild, "Sequence", 3)
-    checkMove(dash[1], 800)
+    checkMove(dash[1], math.max(min + 50, 800 - 50))
     checkDistance(dash[1], min, 5)
     checkHit(dash[2], skill, 800, false)
     checkDistance(dash[2], min, 5)
-    local timer = assert(decorator(dash[2], "SbUseableTime"), "Missing dash cooldown")
-    assert(timer.KeyName:ToString() == reset.KeyName:ToString())
-    checkWait(dash[3], 0.2, 0.5)
+    assert(not decorator(dash[2], "SbUseableTime"), "evaluate the dash timer only once per attempt")
+    checkWait(dash[3], 0.08, 0.2)
 end
 
 local function checkMelee(child, approach, range, groups, chances, legacy)
@@ -282,26 +291,26 @@ local function checkMelee(child, approach, range, groups, chances, legacy)
             checkHit(attacks[step], skill, range, step < #group)
         end
     end
-    checkWait(melee[3], legacy and 0.4 or 0.2, legacy and 0.9 or 0.5)
+    checkWait(melee[3], legacy and 0.15 or 0.08, legacy and 0.35 or 0.2)
 end
 
 local function checkFight(child, targetCount)
     local fight = checkComposite(child, "Sequence", 2)
-    local detect = checkTask(fight[1], "SbDetectTarget")
-    assert(detect.bEnemy == true and detect.bAlly == false and detect.bSubTarget == false and detect.FindOP == 0)
-    assert(detect.NoneEffectAliasArray:GetArrayNum() == 1)
-    assert(detect.NoneEffectAliasArray[1]:ToString() == "NotTargeted_Infinite")
-    local target = checkComposite(fight[2], "Selector", targetCount)
-    local dummy = checkTask(target[1], "SbUseEffect")
-    checkTarget(target[1], 3)
-    assert(dummy.bSelfActor == false and dummy.bSubTarget == false and dummy.EffectAlias:GetArrayNum() == 1)
-    assert(dummy.EffectAlias[1]:ToString() == detect.NoneEffectAliasArray[1]:ToString())
-    return target
+    local nearest = checkTask(fight[1], "SbDetectTarget")
+    assert(nearest.bEnemy and not nearest.bAlly and not nearest.bSubTarget and nearest.FindOP == 0)
+    assert(nearest.bDead == false and nearest.bComa == false and nearest.TargetCancel == 0)
+    assert(nearest.NoneEffectAliasArray[1]:ToString() == "NotTargeted_Infinite")
+    local targets = checkComposite(fight[2], "Selector", targetCount)
+    checkTarget(targets[1], 3)
+    local ignore = checkTask(targets[1], "SbUseEffect")
+    assert(ignore.bSelfActor == false and ignore.bSubTarget == false)
+    assert(ignore.EffectAlias:GetArrayNum() == 1 and ignore.EffectAlias[1]:ToString() == "NotTargeted_Infinite")
+    return targets
 end
 
 local function checkLegacyFight(child)
     local target = checkFight(child, 2)
-    checkMelee(target[2], 240, 300, {
+    checkMelee(target[2], 200, 360, {
         {"N_TachyNPC_LightAttack01"}, {"N_TachyNPC_LightAttack02"}, {"N_TachyNPC_SlashChain"},
     }, {33, 50}, true)
 end
@@ -337,14 +346,14 @@ do
 end
 
 for _, form in ipairs({
-    {id = "tachy", approach = 240, range = 250, dash = "N_TachyNPC_SlashChain", cooldown = 13, chances = {55},
+    {id = "tachy", approach = 180, range = 340, dash = "N_TachyNPC_SlashChain", cooldown = 5, chances = {55},
         groups = {
             {"N_TachyNPC_LightAttack01", "N_TachyNPC_LightAttack02", "N_TachyNPC_LightAttack03", "N_TachyNPC_LightAttack04"},
             {"N_TachyNPC_StrongAttack01", "N_TachyNPC_StrongAttack02", "N_TachyNPC_StrongAttack03"},
         }},
-    {id = "raven", approach = 300, range = 300, dash = "M_Raven_ChaseCombo", cooldown = 10, chances = {25, 33, 50},
+    {id = "raven", approach = 200, range = 380, dash = "M_Raven_ChaseCombo", cooldown = 5, chances = {25, 33, 50},
         groups = {{"M_Raven_SlashCombo"}, {"M_Raven_SlashChainCombo"}, {"M_Raven_BurstSpinCombo"}, {"M_Raven_BurstAreaSlash"}}},
-    {id = "scarlet", approach = 320, range = 320, dash = "M_Scarlet_SwingApproach", cooldown = 8, chances = {25, 33, 50},
+    {id = "scarlet", approach = 200, range = 380, dash = "M_Scarlet_SwingApproach", cooldown = 4, chances = {25, 33, 50},
         groups = {{"M_Scarlet_SwingCombo"}, {"M_Scarlet_SwingTriple"}, {"M_Scarlet_AreaCombo"}, {"M_Scarlet_BlinkCombo"}}},
 }) do
     local f = fixture()
@@ -361,27 +370,40 @@ end
 
 do
     local f = fixture()
+    f.definition = {canSense = true}
+    assert(f.install("passive", {}))
+    local root = f.latestTree.RootNode
+    assert(root.Children:GetArrayNum() == 2)
+    local sense = checkComposite(root.Children[1], "Sequence", 2)
+    checkTask(sense[1], "SbDetectTarget")
+    checkTask(sense[2], "SbWait")
+    checkIdle(root.Children[2])
+end
+
+do
+    local f = fixture()
     f.definition = assert(Roster.select("tachy"))
-    -- Reject the dash, the complete heavy sequence, and some of the light steps.
-    assert(f.install("assist", {"N_TachyNPC_LightAttack02", "N_TachyNPC_LightAttack04"}))
+    local light = "N_TachyNPC_LightAttack"
+    assert(not f.install("assist", {light .. "02", light .. "04"}), "unopened combos cannot attack")
+    assert(f.install("assist", {light .. "01", light .. "03", light .. "04"}))
     local target = checkFight(f.latestTree.RootNode.Children[1], 2)
-    checkMelee(target[2], 240, 250, {{"N_TachyNPC_LightAttack02", "N_TachyNPC_LightAttack04"}}, {})
+    checkMelee(target[2], 180, 340, {{light .. "01"}}, {})
 
     f.definition = assert(Roster.select("raven"))
     -- No melee group survives. Keep the audited dash timed and the old slash as a single attack.
     assert(f.install("assist", {"M_Raven_Slash", "M_Raven_ChaseCombo"}))
     target = checkFight(f.latestTree.RootNode.Children[1], 4)
-    checkDash(target[2], target[3], "M_Raven_ChaseCombo", 300, 10)
-    checkMelee(target[4], 300, 300, {{"M_Raven_Slash"}}, {}, true)
+    checkDash(target[2], target[3], "M_Raven_ChaseCombo", 380, 5)
+    checkMelee(target[4], 200, 360, {{"M_Raven_Slash"}}, {}, true)
 
     assert(f.install("assist", {"M_Raven_ChaseCombo"}))
     target = checkFight(f.latestTree.RootNode.Children[1], 3)
-    checkDash(target[2], target[3], "M_Raven_ChaseCombo", 300, 10)
+    checkDash(target[2], target[3], "M_Raven_ChaseCombo", 380, 5)
 
     f.definition = assert(Roster.select("scarlet"))
     assert(f.install("assist", {"M_Scarlet_Swing"}))
     target = checkFight(f.latestTree.RootNode.Children[1], 2)
-    checkMelee(target[2], 320, 320, {{"M_Scarlet_Swing"}}, {}, true)
+    checkMelee(target[2], 200, 360, {{"M_Scarlet_Swing"}}, {}, true)
 end
 
 do
@@ -393,8 +415,9 @@ do
         child_mapping = "Child struct has no backing memory", child_array = "Invalid Children array",
         skill_array = "Invalid SkillName array", decorator_array = "Invalid Decorators array",
         ignore_effect_count = "NoneEffectAliasArray readback", ignore_effect_value = "NoneEffectAliasArray readback",
-        ignore_effect_array = "Invalid NoneEffectAliasArray array", mark_effect_array = "Invalid EffectAlias array",
+        ignore_effect_array = "Invalid NoneEffectAliasArray array", relation = "TargetRelation readback",
         mark_effect_count = "EffectAlias readback", mark_effect_value = "EffectAlias readback",
+        mark_effect_array = "Invalid EffectAlias array",
         broken_path = "bCheckBrokenPath readback", timer_key = "KeyName readback",
     }
     for mode, reason in pairs(reasons) do
@@ -443,3 +466,44 @@ do
 end
 
 print("sc_tree passed")
+
+do
+    local f = fixture()
+    f.definition = assert(Roster.select("scarlet"))
+    local skills, seen = {}, {}
+    local function add(name)
+        if name and not seen[name] then
+            skills[#skills + 1], seen[name] = name, true
+        end
+    end
+    for _, name in ipairs(f.definition.skills) do add(name) end
+    for _, group in ipairs(f.definition.combat.groups) do
+        for _, name in ipairs(group.skills) do add(name) end
+    end
+    add(f.definition.combat.dash.skill)
+    assert(#skills == 13)
+    local expected = {3, nil, 0, 0, 0}
+    for index, mode in ipairs({"passive", "retaliate", "passive", "retaliate", "retaliate"}) do
+        local before, starts = #f.nodes, f.starts
+        assert(f.install(mode, skills))
+        if index == 5 then assert(f.starts == starts, "running tree should not restart") end
+        local delta = #f.nodes - before
+        assert((index == 2 and delta > 3) or delta == expected[index], "Reused stance must not allocate another graph")
+    end
+end
+
+-- Holding permits a melee reply at contact; no pursuit path or dash is built.
+do
+    local f = fixture()
+    f.definition = Roster.select("scarlet")
+    assert(f.install("guard", {"M_Scarlet_SwingCombo", "M_Scarlet_SwingApproach"}))
+    local targets = checkFight(f.latestTree.RootNode.Children[1], 2)
+    local melee = checkComposite(targets[2], "Sequence", 2)
+    local options = checkComposite(melee[1], "Selector", 1)
+    local combo = checkComposite(options[1], "Sequence", 1)
+    checkHit(combo[1], "M_Scarlet_SwingCombo", 380, false)
+    for _, node in ipairs(f.nodes) do
+        assert(not node.class.path:find("SbMoveToTarget", 1, true))
+        assert(not node.class.path:find("SbUseableTimeReset", 1, true))
+    end
+end

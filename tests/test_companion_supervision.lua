@@ -12,7 +12,7 @@ package.loaded.sc_tree = {install = function(actor, def, mode, uid, skills)
     return true
 end}
 package.loaded.sc_skills = {new = function()
-    return {audit = function(_, def) return {def.skills[1]} end}
+    return {prepare = function(_, def) return {def.skills[1]} end}
 end}
 package.loaded.sc_spawn_tribe = {tribes = {npc = "NPC", drone = "Drone"}, new = function()
     return {begin = function() return true end, restore = function() return true end,
@@ -67,7 +67,8 @@ local function fixture(options)
             GetLastMoveType = function(self) return read(self, "moveType") end,
             IsRunningSkill = function(self) return read(self, "skill") end,
             SetActorHiddenInGame = function(self, value) event("hidden:" .. tostring(value)); self.bHidden = value end,
-            SetActorEnableCollision = function(self, value) event("collision:" .. tostring(value)); self.collision = value end,
+            GetActorEnableCollision = function(self) return self.collision end,
+            SetActorEnableCollision = function(self, value, fast) assert(fast == false); event("collision:" .. tostring(value)); self.collision = value end,
             K2_TeleportTo = function(self, dest, rot)
                 event("teleport:" .. id)
                 self.teleports[#self.teleports + 1] = {destination = dest, rotation = rot, at = f.time}
@@ -113,15 +114,16 @@ local function fixture(options)
             end, PlayerCameraManager = object({
             GetCameraLocation = function() return f.camera end,
             GetCameraRotation = function() return facing(f.cameraYaw) end,
-        }), ServerRequest_CreateActor = function(_, characterId, location)
+        }), ServerRequest_CreateActor = function(_, characterId, location, rotation, player, cheat, playerId, event, index, spawnName)
+            assert(spawnName:ToString() == "None")
             for _, id in ipairs(Roster.order) do
                 if Roster[id].characterId == characterId then
                     if f.suppressSpawn then
-                        f.requests[#f.requests + 1] = {id = id, at = f.time}
+                        f.requests[#f.requests + 1] = {id = id, at = f.time, location = location}
                         return
                     end
                     local actor = f.actor(id, location, scene)
-                    f.requests[#f.requests + 1] = {id = id, actor = actor, at = f.time}
+                    f.requests[#f.requests + 1] = {id = id, actor = actor, at = f.time, location = location}
                     if f.notifications[Roster[id].classPath] then f.notifications[Roster[id].classPath](actor) end
                     return
                 end
@@ -133,12 +135,17 @@ local function fixture(options)
     f.ctx = f.scene()
     local navigation = object({K2_ProjectPointToNavigation = function(_, pawn, probe, result, data, filter, extent)
         assert(pawn == f.ctx.pawn and data == nil and filter == nil)
-        assert((extent.X == 150 and extent.Y == 150 and extent.Z == 400) or (extent.X == 80 and extent.Z == 120)
+        assert((extent.X == 150 and extent.Y == 150 and extent.Z == 120) or (extent.X == 80 and extent.Z == 120)
             or (extent.X == 50 and extent.Z == 200))
         if f.blockCamera and extent.Z ~= 200 and probe.X < f.camera.X then return false end
         -- A flat floor at Z = 0 (EVE's capsule centre sits 90 cm above it).
-        result.ProjectedLocation = point(probe.X, probe.Y, extent.Z == 400 and probe.Z or 0)
+        result.ProjectedLocation = point(probe.X, probe.Y, extent.X == 150 and (f.slotZ or 0) or 0)
         return true
+    end,
+    NavigationRaycast = function(_, pawn)
+        assert(pawn == f.ctx.pawn)
+        f.sideRays = (f.sideRays or 0) + 1
+        return f.blockStation == true
     end,
     FindPathToLocationSynchronously = function(_, pawn, from, to)
         local length = math.sqrt((from.X - to.X)^2 + (from.Y - to.Y)^2)
@@ -430,6 +437,8 @@ do
     f.pump(5.75)
     assert(#f.requests == 2 and f.status("tachy").state == "spawning")
     f.newManager("reloaded-revive", f.manager:handoff())
+    local returned = f.actor("tachy", f.requests[2].location, f.ctx)
+    f.notifications[Roster.tachy.classPath](returned)
     f.pump(6)
     f.pump(7.75)
     assert(#f.requests == 2 and f.status("tachy").state == "lost")
@@ -573,7 +582,7 @@ do
     assert(f.status("tachy").uid == uid and #f.requests == 2)
     assert(f.installs[3].actor == tachy and f.installs[4].actor == raven)
     for _, id in ipairs(Roster.order) do
-        assert((f.scans[Roster[id].className] or 0) == previous[id] + (id == "scarlet" and 0 or 1))
+        assert((f.scans[Roster[id].className] or 0) == previous[id])
     end
     tachy.location = point(2999)
     f.pump(4)
@@ -785,7 +794,7 @@ do
 
     f.battle(f.ctx.pawn, true)
     f.pump(6)
-    assert(f.installs[#f.installs].mode == "retaliate", "held companions still get the combat tree")
+    assert(f.installs[#f.installs].mode == "guard", "a held companion defends without a pursuit path")
     assert(entry.follow.stallSince == nil and entry.moveRequests == 1 and #actor.teleports == 0)
     actor.location = point(50100)
     f.pump(6.25)
@@ -910,7 +919,10 @@ do
     local entry = f.manager.entries.tachy
     assert(f.status("tachy").state == "lost" and entry.restoreAt == math.huge and f.manager.interruptedSpawn)
     f.suppressSpawn = false
+    local late = f.actor("tachy", f.requests[1].location, f.ctx)
+    f.notifications[Roster.tachy.classPath](late)
     f.pump(5)
+    assert(not late:IsValid())
     assert(not f.manager.interruptedSpawn and entry.restoreAt == 7)
     f.pump(6.75)
     assert(#f.requests == 1)
@@ -920,7 +932,7 @@ do
 end
 
 do
-    -- Unconfirmed automatic summons are retried after their late-arrival watch, at most twice.
+    -- Expiry of a watch cannot prove the original native request failed.
     local f = fixture({content = '{"active":{"tachy":true}}', config = Config.parse('{"restore_squad":true}')})
     f.suppressSpawn = true
     f.pump(0)
@@ -930,8 +942,7 @@ do
     f.pump(13.75)
     assert(#f.requests == 1, "no retry while the late-arrival watch is open")
     for _, at in ipairs({14, 16, 18, 28, 30, 32, 42, 44, 60}) do f.pump(at) end
-    assert(#f.requests == 3 and f.status("tachy").state == "lost" and #f.manager.lateSpawns == 0)
-    assert(f.requests[2].at == 16 and f.requests[3].at == 30)
+    assert(#f.requests == 1 and f.status("tachy").state == "lost" and #f.manager.lateSpawns == 0)
 end
 
 do
@@ -969,3 +980,123 @@ do
 end
 
 print("companion supervision passed")
+
+do
+    local f = fixture()
+    f.pump(0)
+    local actor = f.spawn("tachy")
+    actor.location = point(200)
+    f.ctx.pawn.IsBattle = function() return true end
+    f.battle(f.ctx.pawn, true)
+    f.pump(1)
+    assert(f.manager.entries.tachy.installed == "retaliate")
+    f.battle(f.ctx.pawn, false)
+    f.pump(1.25)
+    assert(f.manager.entries.tachy.installed == "passive")
+    f.ctx.pawn.IsBattle = function() return false end
+    f.pump(1.5)
+    f.ctx.pawn.IsBattle = function() return true end
+    f.pump(1.75)
+    assert(f.manager.entries.tachy.installed == "retaliate", "a fresh entry still works")
+end
+
+do
+    local f = fixture()
+    f.pump(0)
+    local actor = f.spawn("scarlet")
+    actor.location, actor.velocity = point(200), point(0)
+    actor.bHidden, actor.skill = true, true
+    for i = 4, 16 do f.pump(i / 4) end
+    assert(actor.bHidden, "do not reveal a native blink")
+    actor.skill = false
+    f.pump(4.25)
+    f.pump(6)
+    assert(actor.bHidden)
+    f.pump(6.25)
+    assert(not actor.bHidden, "recover a persistently hidden actor once the skill ends")
+end
+
+do
+    local f = fixture()
+    f.pump(0)
+    f.spawn("tachy")
+    local done = assert(f.manager:command("set_stance", {id = "tachy", stance = "assist"}))
+    f.pump(0.75)
+    assert(done())
+    f.ctx.pawn.CharacterMovement.MovementMode = 4
+    f.pump(1)
+    f.pump(2)
+    assert(f.manager.movementWaiting and f.manager.entries.tachy.installed == "passive")
+    f.ctx.pawn.CharacterMovement.MovementMode = 1
+    f.pump(2.25)
+    f.pump(3.25)
+    assert(f.manager.entries.tachy.installed == "assist", "restore requested stance on landing")
+end
+
+do
+    local f = fixture()
+    f.pump(0)
+    local actor = f.spawn("tachy")
+    local order = f.manager:command("set_stance", {id = "tachy", stance = "assist"})
+    f.pump(0.75)
+    assert(order())
+    local target = f.ctx.pawn
+    actor.GetLockOnTargetCharacter = function() return target end
+    actor.location, actor.velocity = point(220), point(0)
+    f.pump(1)
+    f.pump(1.5)
+    assert(f.manager.entries.tachy.installed == "passive", "suppress an observed player lock")
+    target = nil
+    f.pump(2)
+    f.pump(2.75)
+    assert(f.manager.entries.tachy.installed == "assist")
+end
+
+do
+    local f = fixture()
+    f.pump(0)
+    local actor = f.spawn("tachy")
+    f.ctx.pawn.velocity, actor.location, actor.velocity = point(0), point(0), point(0)
+    f.slotZ = -300
+    f.pump(0.75)
+    f.pump(1.75)
+    local entry = f.manager.entries.tachy
+    assert(entry.moveRequests == 0 and entry.follow.standAttempts == 1, "lower balcony was rejected")
+    f.slotZ, f.blockStation = 0, true
+    f.pump(2.8)
+    assert(entry.moveRequests == 0 and entry.follow.stood and f.sideRays == 1, "blocked alternative was rejected")
+    f.pump(8)
+    assert(f.sideRays == 1, "at most two cosmetic attempts per stop")
+end
+
+do
+    local f = fixture()
+    f.pump(0)
+    local actor = f.spawn("tachy")
+    actor.skill = true
+    actor.controller.moveStatus = 3
+    assert(f.hold("tachy"))
+    assert(actor.controller.moveStatus == 3, "a hold order should let the authored move finish")
+    f.pump(0.75)
+    actor.skill = false
+    f.pump(1)
+    assert(actor.controller.moveStatus == 0 and f.manager.entries.tachy.holding,
+        "finish canceling the old native path after recovery")
+end
+
+do
+    local f = fixture()
+    f.pump(0)
+    local actor = f.spawn("tachy")
+    actor.location, actor.velocity = point(700), point(0)
+    local calls = 0
+    actor.controller.MoveToActor = function()
+        calls = calls + 1
+        return 1
+    end
+    for i = 3, 13 do f.pump(i / 4) end
+    assert(calls == 1, "honor native AlreadyAtGoal while the formation is stationary")
+    f.ctx.pawn.location = point(-150)
+    f.pump(3.75)
+    assert(calls == 2, "moving away from native reach must restart the follow path")
+end

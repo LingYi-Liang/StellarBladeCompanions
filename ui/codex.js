@@ -1,7 +1,10 @@
-/* Shows the offline Codex and the guest reported in the current game snapshot. */
+/* Shows the offline Codex and the guests reported in the current game snapshot. */
 (() => {
   const sections = {
     all: ["全部", "All"], npc: ["人物", "People"], monster: ["怪物", "Monsters"], boss: ["Boss", "Boss"],
+  };
+  const roles = {
+    ally: ["友方助战", "Ally"], enemy: ["召唤为敌人", "Enemy"], wild: ["野生原生", "Wild"],
   };
   const states = {
     spawning: ["召唤中", "Summoning"], following: ["跟随", "Following"], idle: ["停留", "Idle"],
@@ -21,15 +24,32 @@
     }
   }
 
+  function html(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[char]);
+  }
+
+  function guestList(snap) {
+    if (!snap.connected) return [];
+    const list = snap.status?.guests;
+    if (Array.isArray(list) && list.length) return list.filter(item => item?.row);
+    const single = snap.status?.guest;
+    return single?.row ? [single] : [];
+  }
+
   function create(api) {
     const $ = selector => document.querySelector(selector);
     const grid = $("#codex-grid");
     const title = $("#codex-page h1");
     const search = $("#codex-search");
     const filters = $("#codex-filters");
+    const roleGroup = $("#codex-roles");
+    const clearButton = $("#codex-clear");
     const empty = $("#codex-empty");
     const template = $("#codex-card");
     const squadRow = $("#squad-guest");
+    const squadExtra = $("#squad-guests-extra");
     const squadName = squadRow.querySelector("b");
     const squadState = squadRow.querySelector(".state");
     const squadDismiss = squadRow.querySelector("[data-dismiss-guest]");
@@ -41,13 +61,22 @@
     const choices = new Map();
     let shown = false;
     let section = "all";
-    let locale, actionKey, pending, guestRow;
+    let summonRole = "ally";
+    let locale, actionKey, pending, guestRow, extraKey;
+    let activeGuests = [];
+    let results = [], painted = 0;
+    const pageSize = 8;
+    const numberFormats = {en: new Intl.NumberFormat("en"), zh: new Intl.NumberFormat("zh-CN")};
 
     const name = card => t(card.labels.zh, card.labels.en);
     const guestName = row => {
       const entry = byRow.get(row);
       return entry ? name(entry.card) : row;
     };
+
+    function findActiveByRow(row) {
+      return activeGuests.find(item => item.row === row);
+    }
 
     function updateVariant(card, view) {
       const choice = choices.get(card);
@@ -59,47 +88,102 @@
       view.image.hidden = !portrait;
       if (portrait) view.image.setAttribute("src", portrait);
       else view.image.removeAttribute("src");
-      const hp = variant.maxHP.toLocaleString(t("zh-CN", "en"));
+      const hp = numberFormats[api.language()].format(variant.maxHP);
       view.hp.textContent = t(`最大生命 ${hp}`, `Max health ${hp}`);
     }
 
     function updateAction(card, view, snap) {
       if (!view.variant) return;
-      const dismiss = view.variant.row === guestRow;
-      const guest = dismiss ? snap.status?.guest : undefined;
-      const actual = guest?.state !== "spawning" ? guest?.canFight : undefined;
+      const isAlly = summonRole === "ally";
+      const activeMatch = isAlly ? findActiveByRow(view.variant.row) : undefined;
+      const dismiss = Boolean(activeMatch);
+      const actual = activeMatch?.state !== "spawning" ? activeMatch?.canFight : undefined;
       const canFight = actual ?? stellarCombat.rows[view.variant.row]?.some(path => path.includes("/BehaviorTree/Monster/"));
-      view.combat.textContent = canFight ? t("可参战（实验）", "Can fight (experimental)") : t(...followOnly);
+      if (summonRole === "enemy") {
+        view.combat.textContent = t("敌对阵营 · 原生 AI 交战", "Hostile · native AI combat");
+      } else if (summonRole === "wild") {
+        view.combat.textContent = t("原版阵营 · 原生野生 AI", "Vanilla faction · native AI");
+      } else {
+        view.combat.textContent = canFight ? t("可参战（实验）", "Can fight (experimental)") : t(...followOnly);
+      }
       view.button.disabled = Boolean(pending) || !canCommand(snap, dismiss ? "dismiss_guest" : "summon_guest");
-      view.button.textContent = dismiss ? t("解散", "Dismiss") : t("召唤为客串", "Summon as guest");
-      const label = dismiss ? t(`解散${name(card)}`, `Dismiss ${name(card)}`) :
-        t(`召唤${name(card)}为客串`, `Summon ${name(card)} as guest`);
-      view.button.setAttribute("aria-label", label);
+      if (dismiss) {
+        view.button.textContent = t("解散", "Dismiss");
+        view.button.setAttribute("aria-label", t(`解散${name(card)}`, `Dismiss ${name(card)}`));
+      } else if (summonRole === "enemy") {
+        view.button.textContent = t("召唤为敌人", "Summon as enemy");
+        view.button.setAttribute("aria-label", t(`召唤${name(card)}为敌人`, `Summon ${name(card)} as enemy`));
+      } else if (summonRole === "wild") {
+        view.button.textContent = t("野生召唤", "Summon wild");
+        view.button.setAttribute("aria-label", t(`野生召唤${name(card)}`, `Summon wild ${name(card)}`));
+      } else {
+        view.button.textContent = t("召唤为客串", "Summon as guest");
+        view.button.setAttribute("aria-label", t(`召唤${name(card)}为客串`, `Summon ${name(card)} as guest`));
+      }
     }
+
+    function appendCards() {
+      const end = Math.min(painted + pageSize, results.length);
+      if (painted >= end) return;
+      const snap = api.snapshot();
+      const fragment = document.createDocumentFragment();
+      for (; painted < end; painted++) {
+        const {card, variants} = results[painted];
+        const element = template.content.firstElementChild.cloneNode(true);
+        const view = {element, variants, select: element.querySelector("select"), button: element.querySelector("button"),
+          image: element.querySelector("img"), hp: element.querySelector(".codex-health"),
+          section: element.querySelector(".codex-section"), combat: element.querySelector(".codex-combat")};
+        element.querySelector("h2").textContent = name(card);
+        view.select.setAttribute("aria-label", t(`${name(card)}的款式`, `${name(card)} variant`));
+        view.select.replaceChildren(...variants.map(variant => new Option(t(variant.labels.zh, variant.labels.en), variant.row)));
+        view.select.hidden = variants.length < 2;
+        view.select.addEventListener("change", () => {
+          choices.set(card, byRow.get(view.select.value).variant);
+          updateVariant(card, view);
+          updateAction(card, view, api.snapshot());
+        });
+        view.button.addEventListener("click", () => {
+          const activeMatch = summonRole === "ally" ? findActiveByRow(view.variant.row) : undefined;
+          if (activeMatch) void dismissGuest(activeMatch.row, activeMatch.id);
+          else void changeGuest(view.variant.row, summonRole);
+        });
+        updateVariant(card, view);
+        updateAction(card, view, snap);
+        views.set(card, view);
+        fragment.append(element);
+      }
+      grid.insertBefore(fragment, more);
+      more.hidden = painted >= results.length;
+    }
+
+    const more = document.createElement("div");
+    more.setAttribute("aria-hidden", "true");
+    more.style.gridColumn = "1 / -1";
+    grid.append(more);
+    const observer = new IntersectionObserver(entries => {
+      if (shown && entries.some(entry => entry.isIntersecting)) {
+        appendCards();
+        // A wide viewport may still have room after one batch.
+        if (!more.hidden) { observer.unobserve(more); observer.observe(more); }
+      }
+    }, {root: grid, rootMargin: "0px 0px 180px"});
+    observer.observe(more);
 
     function filterCards() {
       const query = search.value.trim().toLowerCase();
-      const snap = api.snapshot();
-      let matched = false;
-      for (const [card, view] of views) {
-        if (view.filter !== section) {
-          view.filter = section;
-          view.variants = section === "all" ? card.variants : card.variants.filter(variant => variant.section === section);
-          view.select.replaceChildren(...view.variants.map(variant =>
-            new Option(t(variant.labels.zh, variant.labels.en), variant.row)));
-          view.select.hidden = view.variants.length < 2;
-          if (view.variants.length) {
-            updateVariant(card, view);
-            updateAction(card, view, snap);
-          } else view.variant = undefined;
-        }
-        const matches = view.variants.length > 0 && (searchNames.get(card).includes(query) ||
-          view.variants.some(variant => searchVariants.get(variant).includes(query)));
-        view.element.hidden = !matches;
-        matched ||= matches;
+      results = [];
+      for (const card of cards) {
+        const variants = section === "all" ? card.variants : card.variants.filter(v => v.section === section);
+        if (variants.length && (searchNames.get(card).includes(query) ||
+          variants.some(v => searchVariants.get(v).includes(query)))) results.push({card, variants});
       }
-      empty.hidden = matched;
+      views.clear();
+      painted = 0;
+      grid.replaceChildren(more);
       grid.scrollTop = 0;
+      empty.hidden = results.length > 0;
+      more.hidden = !results.length;
+      appendCards();
     }
 
     function buildCards() {
@@ -108,40 +192,82 @@
       search.setAttribute("aria-label", search.placeholder);
       filters.setAttribute("aria-label", t("分类", "Category"));
       for (const button of filters.querySelectorAll("button")) button.textContent = t(...sections[button.dataset.section]);
-      empty.textContent = t("没有符合条件的角色。", "No matching characters.");
-      const fragment = document.createDocumentFragment();
-      for (const card of cards) {
-        const element = template.content.firstElementChild.cloneNode(true);
-        const view = {element, select: element.querySelector("select"), button: element.querySelector("button"),
-          image: element.querySelector("img"), hp: element.querySelector(".codex-health"),
-          section: element.querySelector(".codex-section"), combat: element.querySelector(".codex-combat")};
-        element.querySelector("h2").textContent = name(card);
-        view.select.setAttribute("aria-label", t(`${name(card)}的款式`, `${name(card)} variant`));
-        view.select.addEventListener("change", () => {
-          choices.set(card, byRow.get(view.select.value).variant);
-          updateVariant(card, view);
-          updateAction(card, view, api.snapshot());
-        });
-        view.button.addEventListener("click", () => {
-          void changeGuest(view.variant.row === guestRow ? undefined : view.variant.row);
-        });
-        views.set(card, view);
-        fragment.append(element);
+      if (roleGroup) {
+        roleGroup.setAttribute("aria-label", t("召唤身份", "Summon role"));
+        for (const button of roleGroup.querySelectorAll("button")) {
+          button.textContent = t(...roles[button.dataset.role]);
+          button.setAttribute("aria-pressed", button.dataset.role === summonRole);
+        }
       }
-      grid.replaceChildren(fragment);
+      empty.textContent = t("没有符合条件的角色。", "No matching characters.");
       filterCards();
+    }
+
+    function renderExtraGuests(snap, extras) {
+      if (!squadExtra) return;
+      squadExtra.hidden = extras.length === 0;
+      const key = JSON.stringify([api.language(), Boolean(pending), canCommand(snap, "dismiss_guest"),
+        canCommand(snap, "set_guest_combat"), extras]);
+      if (extraKey === key) return;
+      extraKey = key;
+      if (!extras.length) {
+        squadExtra.innerHTML = "";
+        return;
+      }
+      const canDismiss = !pending && canCommand(snap, "dismiss_guest");
+      const canCombat = !pending && canCommand(snap, "set_guest_combat");
+      squadExtra.innerHTML = extras.map(item => {
+        const distance = Number.isFinite(item.distance) ? ` · ${(item.distance / 100).toFixed(1)} m` : "";
+        const label = Object.hasOwn(states, item.state) ? t(...states[item.state]) : "—";
+        const displayName = guestName(item.row);
+        const showMode = item.canFight === true && item.state !== "spawning";
+        const showNote = item.canFight === false && item.state !== "spawning";
+        const noteText = item.combatReason === "tree_unavailable"
+          ? t("只跟随（暂无法参战）", "Follow only (combat unavailable)") : t(...followOnly);
+        return `<div class="unit guest-extra-item" data-on="1" data-guest-slot="${html(item.id || "")}">
+          <div class="who"><b>${html(displayName)}</b><span class="state">${html(`${t("客串", "Guest")} · ${label}${distance}`)}</span>
+            ${showNote ? `<small class="guest-combat-note">${html(noteText)}</small>` : ""}</div>
+          <div class="unit-actions">
+            ${showMode ? `<div class="seg guest-combat" role="group" aria-label="${html(t("客串行动", "Guest behavior"))}">
+              <button type="button" data-extra-fight="true" data-guest-id="${html(item.id || "")}"
+                aria-pressed="${item.fight === true}" ${canCombat ? "" : "disabled"}>${html(t("参战", "Fight"))}</button>
+              <button type="button" data-extra-fight="false" data-guest-id="${html(item.id || "")}"
+                aria-pressed="${item.fight !== true}" ${canCombat ? "" : "disabled"}>${html(t(...followOnly))}</button>
+            </div>` : ""}
+            <button class="ghost" type="button" data-extra-dismiss="${html(item.id || "")}" data-extra-row="${html(item.row)}"
+              aria-label="${html(t(`解散客串同伴${displayName}`, `Dismiss guest ${displayName}`))}"
+              ${canDismiss ? "" : "disabled"}>${html(t("解散", "Dismiss"))}</button>
+          </div>
+        </div>`;
+      }).join("");
     }
 
     function refresh() {
       const snap = api.snapshot();
-      const current = snap.connected ? snap.status?.guest : null;
+      activeGuests = guestList(snap);
+      const current = activeGuests[0] ?? null;
+      const worldCount = snap.connected ? (snap.status?.worldSpawns?.count ?? 0) : 0;
       const row = current?.row || undefined;
       if (pending) {
         const switching = pending.fight !== undefined;
-        const superseded = switching && (pending.row !== row || current?.canFight !== true);
-        const confirmed = pending.row === row && (!switching || pending.fight === current?.fight);
+        const worldAction = pending.world === true;
+        const targetGuest = pending.id ? activeGuests.find(item => item.id === pending.id)
+          : pending.row ? findActiveByRow(pending.row) : current;
+        const superseded = switching && (!targetGuest || targetGuest.canFight !== true);
+        const confirmed = worldAction
+          || (pending.dismiss ? !findActiveByRow(pending.dismissRow)
+            : Boolean(targetGuest) && (!switching || pending.fight === targetGuest.fight));
         if (!snap.connected || pending.session !== snap.status?.session || superseded || (!pending.waiting && confirmed)) {
           pending = undefined;
+        }
+      }
+      if (clearButton) {
+        const clearTotal = worldCount + (activeGuests.length > 1 || worldCount > 0 ? activeGuests.length : 0);
+        const showClear = worldCount > 0 || activeGuests.length > 1;
+        clearButton.hidden = !showClear;
+        if (showClear) {
+          clearButton.textContent = t(`清理召唤物 (${clearTotal})`, `Clear spawns (${clearTotal})`);
+          clearButton.disabled = Boolean(pending) || !canCommand(snap, "clear_codex");
         }
       }
       if (row !== guestRow) {
@@ -175,9 +301,11 @@
         squadCombatNote.textContent = current.combatReason === "tree_unavailable" ?
           t("只跟随（暂无法参战）", "Follow only (combat unavailable)") : t(...followOnly);
       }
+      renderExtraGuests(snap, activeGuests.slice(1));
 
       if (!shown) return;
-      const nextKey = JSON.stringify([api.language(), row, Boolean(pending), current?.canFight, current?.state === "spawning",
+      const nextKey = JSON.stringify([api.language(), activeGuests.map(g => [g.id, g.row, g.canFight, g.state]),
+        summonRole, worldCount, Boolean(pending),
         canCommand(snap, "summon_guest"), canCommand(snap, "dismiss_guest")]);
       if (locale !== api.language()) {
         locale = api.language();
@@ -189,24 +317,45 @@
       }
     }
 
-    function changeGuest(row) {
+    function dismissGuest(targetRow, slotId) {
       const snap = api.snapshot();
-      const dismiss = row === undefined;
-      const cmd = dismiss ? "dismiss_guest" : "summon_guest";
-      if (pending || !canCommand(snap, cmd) || (dismiss && !guestRow)) return;
-      const actorRow = row ?? guestRow;
-      return guestCommand(cmd, dismiss ? {} : {row}, {row}, () => {
-        const label = guestName(actorRow);
-        return dismiss ? t(`${label}已离队`, `${label} dismissed.`) :
-          t(`${label}已加入客串`, `${label} joined as a guest.`);
+      if (pending || !canCommand(snap, "dismiss_guest") || !activeGuests.length) return;
+      const chosenRow = targetRow ?? guestRow;
+      const useSlot = activeGuests.length > 1;
+      const args = useSlot ? (slotId ? {id: slotId} : {row: chosenRow}) : {};
+      return guestCommand("dismiss_guest", args, {dismiss: true, dismissRow: chosenRow, id: slotId}, () => {
+        const label = guestName(chosenRow);
+        return t(`${label}已离队`, `${label} dismissed.`);
       });
     }
 
-    function setGuestCombat(fight) {
+    function changeGuest(row, role = "ally") {
+      if (row === undefined) return dismissGuest(guestRow, activeGuests[0]?.id);
       const snap = api.snapshot();
-      const guest = snap.status?.guest;
+      if (pending || !canCommand(snap, "summon_guest")) return;
+      const world = role !== "ally";
+      const args = world ? {row, role} : {row};
+      return guestCommand("summon_guest", args, {row: world ? guestRow : row, world}, () => {
+        const label = guestName(row);
+        if (role === "enemy") return t(`已召唤敌方 ${label}`, `Summoned enemy ${label}.`);
+        if (role === "wild") return t(`已野生召唤 ${label}`, `Summoned wild ${label}.`);
+        return t(`${label}已加入客串`, `${label} joined as a guest.`);
+      });
+    }
+
+    function clearWorldSpawns() {
+      const snap = api.snapshot();
+      if (pending || !canCommand(snap, "clear_codex")) return;
+      return guestCommand("clear_codex", {}, {row: undefined, world: true}, () =>
+        t("已清理图鉴召唤物。", "Cleared Codex spawns."));
+    }
+
+    function setGuestCombat(fight, slotId) {
+      const snap = api.snapshot();
+      const guest = slotId ? activeGuests.find(item => item.id === slotId) : activeGuests[0];
       if (pending || guest?.canFight !== true || guest.fight === fight || !canCommand(snap, "set_guest_combat")) return;
-      return guestCommand("set_guest_combat", {fight}, {row: guest.row, fight}, () => fight ?
+      const args = activeGuests.length > 1 && slotId ? {fight, id: slotId} : {fight};
+      return guestCommand("set_guest_combat", args, {row: guest.row, id: slotId, fight}, () => fight ?
         t("客串已设为参战。", "Guest combat enabled.") : t("客串已设为只跟随。", "The guest will only follow."));
     }
 
@@ -237,10 +386,29 @@
       for (const item of filters.querySelectorAll("button")) item.setAttribute("aria-pressed", item === button);
       filterCards();
     });
-    squadDismiss.addEventListener("click", () => { void changeGuest(); });
+    roleGroup?.addEventListener("click", event => {
+      const button = event.target.closest("button[data-role]");
+      if (!button || button.dataset.role === summonRole) return;
+      summonRole = button.dataset.role;
+      for (const item of roleGroup.querySelectorAll("button")) item.setAttribute("aria-pressed", item === button);
+      refresh();
+    });
+    clearButton?.addEventListener("click", () => { void clearWorldSpawns(); });
+    squadDismiss.addEventListener("click", () => { void dismissGuest(guestRow, activeGuests[0]?.id); });
     squadMode.addEventListener("click", event => {
       const button = event.target.closest("[data-guest-fight]");
-      if (button) void setGuestCombat(button.dataset.guestFight === "true");
+      if (button) void setGuestCombat(button.dataset.guestFight === "true", activeGuests[0]?.id);
+    });
+    squadExtra?.addEventListener("click", event => {
+      const dismissBtn = event.target.closest("[data-extra-dismiss]");
+      if (dismissBtn) {
+        void dismissGuest(dismissBtn.dataset.extraRow, dismissBtn.dataset.extraDismiss || undefined);
+        return;
+      }
+      const fightBtn = event.target.closest("[data-extra-fight]");
+      if (fightBtn) {
+        void setGuestCombat(fightBtn.dataset.extraFight === "true", fightBtn.dataset.guestId || undefined);
+      }
     });
     return {render(visible) { shown = visible; refresh(); }};
   }

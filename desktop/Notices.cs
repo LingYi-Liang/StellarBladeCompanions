@@ -15,6 +15,7 @@ namespace StellarBladeCompanions
         {
             { "raven", new[] { "渡鸦", "Raven" } }, { "tachy", new[] { "迅驰", "Tachy" } },
             { "scarlet", new[] { "红莲", "Scarlet" } }, { "all", new[] { "小队", "Squad" } },
+            { "codex", new[] { "图鉴", "Codex" } },
         };
         static readonly Dictionary<string, string[]> Actions = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
@@ -22,6 +23,12 @@ namespace StellarBladeCompanions
             { "recall", new[] { "已召回", "recalled" } }, { "down", new[] { "倒下", "is down" } },
             { "revive", new[] { "已归队", "rejoined" } }, { "hold", new[] { "待命", "holding position" } },
             { "follow", new[] { "继续跟随", "following" } },
+            { "stance_assist", new[] { "指令：主动助战", "stance: Assist" } },
+            { "stance_retaliate", new[] { "指令：跟随反击", "stance: Retaliate" } },
+            { "stance_passive", new[] { "指令：只跟随", "stance: Follow only" } },
+            { "pass_on", new[] { "同伴穿透已开启", "walk-through enabled" } },
+            { "pass_off", new[] { "同伴穿透已关闭", "walk-through disabled" } },
+            { "codex_clear", new[] { "召唤物已清理", "spawns cleared" } },
         };
         static readonly Dictionary<string, string[]> Errors = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
@@ -30,6 +37,10 @@ namespace StellarBladeCompanions
             { "dlc_unavailable", new[] { "所需 DLC 不可用", "required DLC unavailable" } },
             { "no_ground", new[] { "附近没有可用落点", "no navigable ground nearby" } },
             { "spawn_timeout", new[] { "游戏未确认召唤", "summon unconfirmed" } },
+            { "controller_failed", new[] { "控制器接管失败", "controller unavailable" } },
+            { "brain_failed", new[] { "行为组件未启动", "behavior component unavailable" } },
+            { "collision_failed", new[] { "碰撞状态未确认", "collision unconfirmed" } },
+            { "visibility_failed", new[] { "显示状态未确认", "visibility unconfirmed" } },
             { "spawn_failed", new[] { "召唤失败", "summon failed" } },
             { "tribe_failed", new[] { "召唤未完成", "summon incomplete" } },
             { "speed_failed", new[] { "移动速度变更失败", "movement speed change failed" } },
@@ -47,6 +58,7 @@ namespace StellarBladeCompanions
             { "busy", new[] { "正在执行指令", "another command is running" } },
             { "suspended", new[] { "模组已暂停", "mod is suspended" } },
             { "world_changed", new[] { "游戏已切换地图", "the map changed" } },
+            { "codex_empty", new[] { "请先在图鉴中选择角色", "select a Codex character first" } },
         };
         static readonly string[] DownWithRevive = { "倒下，{0} 秒后归队", "is down. Rejoins in {0} s" };
         static readonly string[] Failed = { "操作失败", "action failed" };

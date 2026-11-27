@@ -43,6 +43,7 @@ namespace StellarBladeCompanions
                 { "default_stance", "retaliate" },
                 { "restore_squad", false },
                 { "pass_through", true },
+                { "native_ai", true },
                 { "notices", true },
                 { "sprint", true },
                 { "tribe_mode", "npc" },
@@ -51,6 +52,8 @@ namespace StellarBladeCompanions
                         { "keyboard", new Dictionary<string, object>
                             {
                                 { "raven", "F6" }, { "tachy", "F7" }, { "scarlet", "F8" }, { "recall_all", "F9" }, { "hold_all", "F10" },
+                                { "summon_all", "None" }, { "dismiss_all", "None" }, { "cycle_stance", "None" },
+                                { "toggle_pass_through", "None" }, { "summon_last_codex", "None" }, { "clear_codex", "None" },
                             }
                         },
                         { "gamepad", new Dictionary<string, object>
@@ -59,6 +62,8 @@ namespace StellarBladeCompanions
                                 { "raven", "Gamepad_DPad_Left" }, { "tachy", "Gamepad_DPad_Up" },
                                 { "scarlet", "Gamepad_DPad_Right" }, { "recall_all", "Gamepad_DPad_Down" },
                                 { "hold_all", "Gamepad_FaceButton_Top" },
+                                { "summon_all", "None" }, { "dismiss_all", "None" }, { "cycle_stance", "None" },
+                                { "toggle_pass_through", "None" }, { "summon_last_codex", "None" }, { "clear_codex", "None" },
                             }
                         },
                     }
@@ -171,7 +176,9 @@ namespace StellarBladeCompanions
             {
                 foreach (var binding in AsObject(group.Value))
                 {
-                    if (used.Add((string)binding.Value)) continue;
+                    var keyValue = (string)binding.Value;
+                    if (String.Equals(keyValue, "None", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (used.Add(keyValue)) continue;
                     error = "keys." + group.Key + "." + binding.Key;
                     return false;
                 }
@@ -199,7 +206,11 @@ namespace StellarBladeCompanions
             var bindings = AsObject(keys[group]);
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var binding in bindings)
-                if (binding.Key != "hold_all") used.Add((string)binding.Value);
+            {
+                var current = (string)binding.Value;
+                if (binding.Key != "hold_all" && !String.Equals(current, "None", StringComparison.OrdinalIgnoreCase))
+                    used.Add(current);
+            }
             if (!used.Contains((string)bindings["hold_all"])) return;
             foreach (var alternative in alternatives)
             {
@@ -274,6 +285,12 @@ namespace StellarBladeCompanions
             if (text == null) return false;
             if (parent == "keys.keyboard." || parent == "keys.gamepad.")
             {
+                if (String.Equals(text, "None", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (parent == "keys.gamepad." && name == "modifier") return false;
+                    normalized = "None";
+                    return true;
+                }
                 bool gamepad = parent == "keys.gamepad.";
                 bool gamepadKey = text.StartsWith("Gamepad_", StringComparison.OrdinalIgnoreCase);
                 return KeyName.IsMatch(text) && gamepad == gamepadKey && (!gamepad || text.Length > 8);

@@ -18,6 +18,13 @@ async function mockChecks(browser) {
   page.on("pageerror", error => errors.push(error.message));
   try {
     await ready(page, "?mock=standby");
+    await page.evaluate(() => localStorage.clear());
+    await ready(page, "?mock=standby");
+    await page.waitForFunction(() => {
+      const brand = document.querySelector(".brand-icon");
+      const favicon = document.querySelector('link[rel="icon"]');
+      return brand?.complete && brand.naturalWidth > 0 && favicon?.href === brand.src;
+    });
     assert.equal(await page.locator("html").getAttribute("lang"), "zh-CN");
     assert.equal(await page.locator("#count").textContent(), "0 / 3 ACTIVE");
     assert.equal(await page.locator("#window-controls").isVisible(), false);
@@ -113,8 +120,9 @@ async function mockChecks(browser) {
     await page.locator('[data-scene="daily"]').click();
     assert.equal(await damage.inputValue(), "145");
     assert.equal(await taken.isEnabled(), true);
+    assert.equal(await page.locator('[data-seg="stance"] [data-value="assist"]').isEnabled(), true);
     await page.locator(selector("raven")).click();
-    await page.waitForFunction(() => document.querySelector(".toast")?.textContent === "这个形态只会跟随。");
+    await page.waitForFunction(() => document.querySelector(".toast")?.textContent === "渡鸦已召唤");
 
     await page.locator("#tab-settings").click();
     await page.locator('[data-scenario="combat"]').click();
@@ -240,11 +248,13 @@ async function codexChecks(browser) {
       const bus = new EventTarget();
       const emit = data => bus.dispatchEvent(new MessageEvent("message", {data: {v: 1, ...data}}));
       let guest;
+      let worldCount = 0;
       window.guestCommands = [];
       const publish = (language = "en", world = "playable", connected = true) => emit({
         type: "state", connected, settings: {language},
         status: {session: "codex-session", world: {state: world}, guest,
-          features: {commands: ["summon_guest", "dismiss_guest", "set_guest_combat"]}},
+          worldSpawns: worldCount > 0 ? {count: worldCount} : undefined,
+          features: {commands: ["summon_guest", "dismiss_guest", "set_guest_combat", "clear_codex"]}},
       });
       window.publishGuestState = publish;
       window.publishGuestCapability = (state, canFight, combatReason) => {
@@ -267,6 +277,16 @@ async function codexChecks(browser) {
             return;
           }
           setTimeout(() => {
+            if (msg.cmd === "clear_codex") {
+              worldCount = 0;
+              publish();
+              return;
+            }
+            if (msg.cmd === "summon_guest" && (msg.args.role === "enemy" || msg.args.role === "wild")) {
+              worldCount++;
+              publish();
+              return;
+            }
             const canFight = msg.args.row === "M_ElderPhase1";
             guest = msg.cmd === "summon_guest" ? {
               row: msg.args.row, state: "following", distance: 425, canFight, fight: canFight,
@@ -369,6 +389,16 @@ async function codexChecks(browser) {
       ["summon_guest", {row: chosen.row}], ["set_guest_combat", {fight: false}],
       ["set_guest_combat", {fight: true}], ["dismiss_guest", {}],
     ]);
+
+    await codexTab.click();
+    await page.locator('#codex-roles [data-role="enemy"]').click();
+    await mixedCard.getByRole("button", {name: /Summon .* as enemy/}).click();
+    const clearBtn = page.locator("#codex-clear");
+    await clearBtn.waitFor({state: "visible"});
+    assert.equal(await clearBtn.textContent(), "Clear spawns (1)");
+    await clearBtn.click();
+    await clearBtn.waitFor({state: "hidden"});
+    await page.locator('#codex-roles [data-role="ally"]').click();
 
     await page.evaluate(() => window.publishGuestState("zh", "playable", false));
     await page.getByRole("tab", {name: "图鉴"}).click();

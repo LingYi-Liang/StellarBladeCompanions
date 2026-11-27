@@ -1,6 +1,7 @@
 -- Skills.new(env, log):audit(definition) returns verified legacy and combat skill names.
 -- Call once before spawning a character in the session, or when reclaiming it on startup.
 -- The cache holds Lua values only. Do not write to the game's data tables.
+local Roster = require("sc_roster")
 local Skills = {}
 Skills.__index = Skills
 
@@ -88,7 +89,7 @@ local function stepIndex(names, rosterSkills)
     end
     table.sort(prefixes, function(a, b) return #a.text > #b.text end)
     for i = 1, #names do
-        local name = need(readName(names[i], "step row name"), "empty step row name")
+        local name = names[i]
         local key = name:lower()
         for _, prefix in ipairs(prefixes) do
             if key:find(prefix.text, 1, true) == 1 then
@@ -163,44 +164,102 @@ function Skills.new(env, log)
     return setmetatable({env = env or _G, log = log, verified = {}}, Skills)
 end
 
-function Skills:audit(definition)
-    local id = definition.id
-    local key = definition.characterRow or id
-    if self.verified[key] then return self.verified[key] end
-    local approved = {}
-    self.verified[key] = approved
-    local names = candidates(definition)
-    if #names == 0 then return approved end
+local function family(name)
+    return name:lower():match("^([^_]+_[^_]+)_")
+end
+-- UE4SS native functions (including print) require the Lua state that the
+-- loader registered. Advance ordinary data cursors on successive pump calls.
+local ROWS_PER_PUMP = 1024
+local SKILLS_PER_PUMP = 4
 
-    local ok, data, bySkill = pcall(function()
-        local tables = {
-            skills = openTable(self.env, SKILLS), steps = openTable(self.env, STEPS), filters = openTable(self.env, FILTERS),
-        }
-        need(isEnemy(findRow(tables.filters, "Enemy").TargetType), "Enemy filter could not be confirmed")
-        need(tables.steps:IsValid(), "step table became unavailable")
-        local stepNames = tables.steps:GetRowNames()
-        need(type(stepNames) == "table" and #stepNames > 0, "step row names unavailable")
-        return tables, stepIndex(stepNames, names)
-    end)
-    if not ok then
-        if self.log then self.log:write("skill-audit:" .. id, "Skill audit disabled " .. id .. ": " .. tostring(data)) end
-        return approved
+function Skills:advance(job)
+    if not job.data then
+        local cached = self.tables
+        local data
+        if cached and cached.skills:IsValid() and cached.steps:IsValid() and cached.filters:IsValid() then
+            data = cached
+        else
+            data = {skills = openTable(self.env, SKILLS), steps = openTable(self.env, STEPS),
+                filters = openTable(self.env, FILTERS)}
+            need(isEnemy(findRow(data.filters, "Enemy").TargetType), "Enemy filter could not be confirmed")
+            self.tables = data
+        end
+        job.data = data
+        if not self.steps or not self.steps:IsValid() then
+            job.rows = data.steps:GetRowNames()
+            need(type(job.rows) == "table" and #job.rows > 0, "step row names unavailable")
+            job.all, job.groups, job.cursor = {}, {}, 1
+        end
     end
-
-    local checked = {Enemy = true}
-    for _, name in ipairs(names) do
-        local passed, reason = pcall(verifySkill, data, name, bySkill[name], checked)
+    if job.rows then
+        need(job.data.steps:IsValid(), "step table became unavailable")
+        local last = math.min(job.cursor + ROWS_PER_PUMP - 1, #job.rows)
+        for i = job.cursor, last do
+            local name = need(readName(job.rows[i], "step row name"), "empty step row name")
+            job.all[i] = name
+            local key = family(name)
+            if key then
+                local list = job.groups[key] or {}
+                list[#list + 1] = name
+                job.groups[key] = list
+            end
+        end
+        job.cursor = last + 1
+        if last < #job.rows then return end
+        self.steps, self.stepNames, self.groups = job.data.steps, job.all, job.groups
+        job.rows = nil
+    end
+    if not job.bySkill then
+        local key = family(job.names[1])
+        for _, name in ipairs(job.names) do if family(name) ~= key then key = nil; break end end
+        local rows = key and (self.groups[key] or {}) or self.stepNames
+        job.bySkill = stepIndex(rows, job.names)
+    end
+    local started = os.clock()
+    for _ = 1, SKILLS_PER_PUMP do
+        if job.index > #job.names then break end
+        local name = job.names[job.index]
+        local passed, reason = pcall(verifySkill, job.data, name, job.bySkill[name], job.checked)
         if passed then
-            approved[#approved + 1] = name
+            job.approved[#job.approved + 1] = name
         elseif self.log then
             self.log:write("skill-audit:" .. name, "Skill excluded " .. name .. ": " .. tostring(reason))
         end
+        job.index = job.index + 1
+        if os.clock() - started >= 0.0015 then break end
     end
+    if job.index <= #job.names then return end
+    local approved = Roster.playableSkills(job.def, job.approved)
+    self.verified[job.key] = approved
     if self.log then
-        self.log:write("skill-audit:" .. id,
-            ("Skill audit %s: %d/%d approved"):format(id, #approved, #names))
+        self.log:write("skill-audit:" .. job.def.id,
+            ("Skill audit %s: %d/%d approved"):format(job.def.id, #approved, #job.names))
     end
     return approved
+end
+
+function Skills:prepare(def)
+    local key = def.characterRow or def.id
+    if self.verified[key] then return self.verified[key] end
+    if not self.task or self.task.key ~= key then
+        local names = candidates(def)
+        if #names == 0 then self.verified[key] = {}; return self.verified[key] end
+        self.task = {key = key, def = def, names = names, index = 1, approved = {}, checked = {Enemy = true}}
+    end
+    local ok, result = pcall(self.advance, self, self.task)
+    if not ok then
+        self.task = nil
+        if self.log then self.log:write("skill-audit:" .. def.id, "Skill audit disabled " .. def.id .. ": " .. tostring(result)) end
+        return {}
+    end
+    if result then self.task = nil end
+    return result
+end
+
+function Skills:audit(def)
+    local result
+    repeat result = self:prepare(def) until result
+    return result
 end
 
 return Skills

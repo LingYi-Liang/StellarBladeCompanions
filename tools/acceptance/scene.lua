@@ -11,8 +11,8 @@ local RULE_MOVEMENT = 5 -- ESBCharacterMoveType_LogicRule, corroborated by comba
 local MONSTER, BOSS_MONSTER = 3, 4 -- ESBActorType
 local EXTENT = {X = 60, Y = 60, Z = 250}
 local FIXTURES = {
-    dummy = {characterRow = "M_DummyA", characterId = 40010, className = "CH_M_Dummy_01_Blueprint_C"},
-    cricket = {characterRow = "M_ClriketA", characterId = 50030, className = "CH_M_NA_03_BP_C"},
+    dummy = {characterRow = "M_DummyA", characterId = 40010, className = "CH_M_Dummy_01_Blueprint_C", classPath = "/Script/SB.SBCharacter"},
+    cricket = {characterRow = "M_ClriketA", characterId = 50030, className = "CH_M_NA_03_BP_C", classPath = "/Script/SB.SBCharacter"},
 }
 local state = rawget(_G, Registry)
 
@@ -112,7 +112,8 @@ end
 local function instance(s, id)
     local entry = sc.companions.entries[id]
     local actor = entry and entry.actor
-    if not actor or not Actor.inWorld(actor, s) or Actor.taggedUid(actor) ~= entry.uid then return end
+    if not actor or not Actor.inWorld(actor, s) or Actor.hasForeignTag(actor)
+        or Actor.taggedUid(actor) ~= entry.uid then return end
     return entry, actor
 end
 
@@ -171,43 +172,39 @@ local function restoreEve(s)
     return not s.moved
 end
 
-local function actorList()
-    local objects = FindAllOf("SBCharacter")
-    return type(objects) == "table" and objects or {}
+local function fixtureIdentity(object, fixture)
+    if not Actor.matchesCharacter(object, fixture.def, fixture.stances) then return false end
+    return not fixture.tribe or Actor.tribe(object) == fixture.tribe
 end
 
-local function fixtureIdentity(object, fixture)
-    local info = Actor.get(object, "BroadcastSpawnInfo")
-    if kit.valid(info) then
-        local dataId = info.CharacterDataId
-        if type(dataId) == "number" and dataId ~= 0 then
-            return dataId == fixture.def.characterId
-        end
+local function closeFixtureWatch(fixture)
+    if fixture.buffer then
+        sc.companions.native:finishSpawn(fixture.def, fixture.buffer)
+        fixture.buffer = nil
     end
-    -- Spawn info is zeroed in single player. Try the native
-    -- row's actual stance names as identity evidence, then the local asset index
-    -- for the dummy or the SDK class for the Cricket.
-    local current = name(Actor.call(object, "GetCurrentStanceName"))
-    if current and fixture.stances[current] then return true end
-    local class = Actor.call(object, "GetClass")
-    return kit.name(class) == fixture.def.className and
-        (not current or current == "None" or next(fixture.stances) == nil)
 end
 
 local function claimFixture(s, fixture)
-    local found
-    for _, object in ipairs(actorList()) do
-        local address = Actor.address(object)
-        if address and not fixture.before[address] and inScene(s, object) then
-            local position = Actor.position(object)
-            if Actor.distance2(position, fixture.point) <= 500^2 and name(Actor.get(object, "Tribe")) == fixture.tribe
-                and not Actor.taggedUid(object) and fixtureIdentity(object, fixture) then
-                if found then return nil, "Multiple matching new native fixtures near the request" end
-                found = object
-            end
+    if not fixture.buffer or fixture.buffer.overflow then return nil, "Missing or ambiguous fixture observations" end
+    local found, foundAddress
+    for _, object in ipairs(fixture.buffer) do
+        local pos = inScene(s, object) and Actor.position(object)
+        if pos and (not fixture.point or Actor.distance2(pos, fixture.point) <= 500^2)
+            and fixtureIdentity(object, fixture) and not Actor.taggedUid(object) then
+            local address = Actor.address(object)
+            if foundAddress and address ~= foundAddress then return nil, "Multiple matching native fixtures near the request" end
+            if address then found, foundAddress = object, address end
         end
     end
     return found
+end
+
+local function fixtureGone(s, fixture)
+    local actor = fixture.actor
+    if not actor then return false end
+    if not Actor.valid(actor) or not Actor.inWorld(actor, s) or not fixtureIdentity(actor, fixture) then return true end
+    local pos = Actor.position(actor)
+    return pos and Actor.distance2(pos, s.origin) > 50000^2
 end
 
 local function cleanupFixtures(s, allowClaim)
@@ -215,19 +212,15 @@ local function cleanupFixtures(s, allowClaim)
     local clean, unresolved = true, Json.array()
     for key, fixture in pairs(s.fixtures) do
         if not fixture.actor and allowClaim and current then fixture.actor = claimFixture(s, fixture) end
+        if fixture.actor then closeFixtureWatch(fixture) end
         if not fixture.actor or not current then
             unresolved[#unresolved + 1] = key
             clean = false
-        elseif inScene(s, fixture.actor) then
-            if not fixtureIdentity(fixture.actor, fixture) then
+        elseif not fixtureGone(s, fixture) then
+            Actor.stop(fixture.actor, "SC acceptance")
+            if not Actor.destroy(fixture.actor) then
                 unresolved[#unresolved + 1] = key
                 clean = false
-            else
-                Actor.stop(fixture.actor, "SC acceptance")
-                if not Actor.destroy(fixture.actor) then
-                    unresolved[#unresolved + 1] = key
-                    clean = false
-                end
             end
         end
     end
@@ -237,7 +230,7 @@ end
 local function releasedFixtures(s)
     local released = Json.array()
     for key, fixture in pairs(s.fixtures) do
-        if fixture.actor and not inScene(s, fixture.actor) then
+        if fixtureGone(s, fixture) then
             released[#released + 1] = key
             s.fixtures[key] = nil
         end
@@ -246,6 +239,7 @@ local function releasedFixtures(s)
 end
 
 local function clearState(s)
+    for _, fixture in pairs(s.fixtures or {}) do closeFixtureWatch(fixture) end
     if s.cancelWatch then s.cancelWatch() end
     if rawget(_G, Registry) == s then rawset(_G, Registry, nil) end
 end
@@ -572,23 +566,23 @@ local function spawnFixture(s, key, point, current, onReady, onFail)
     local def = FIXTURES[key]
     local rowObject = assert(row(tableObject("CharacterTable"), def.characterRow), "Fixture character row missing")
     assert(rowObject.ID == def.characterId, "Fixture ID differs from the requested character")
-    local stances, before = {}, {}
+    local stances, hasStances = {}, false
     local default = name(rowObject.DefaultStanceAlias)
-    if default and default ~= "None" then stances[default] = true end
-    for _, alias in ipairs(kit.arr(rowObject.StanceAliasArray) or {}) do
-        local label = name(alias)
-        if label and label ~= "None" then stances[label] = true end
+    if default and default ~= "None" then stances[default], hasStances = true, true end
+    if kit.arr then
+        for _, alias in ipairs(kit.arr(rowObject.StanceAliasArray) or {}) do
+            local label = name(alias)
+            if label and label ~= "None" then stances[label], hasStances = true, true end
+        end
     end
-    for _, object in ipairs(actorList()) do
-        local address = Actor.address(object)
-        if address and inScene(s, object) then before[address] = true end
-    end
-    local fixture = {def = def, point = point, before = before, stances = stances,
-        tribe = assert(name(rowObject.Tribe), "Fixture tribe unreadable")}
+    local native = sc.companions.native
+    local fixture = {def = def, point = point, stances = hasStances and stances or nil,
+        tribe = name(rowObject.Tribe), buffer = native:watchSpawn(def, point)}
+    if not fixture.buffer then onFail("Cannot observe a native " .. key .. " request"); return end
     s.fixtures[key] = fixture
     local yaw = math.deg(math.atan(s.origin.Y - point.Y, s.origin.X - point.X))
-    if not sc.companions.native:request(def, current, point, {Pitch = 0, Yaw = yaw, Roll = 0}) then
-        -- Even a Lua error after a native call is treated as an uncertain request.
+    if not native:request(def, current, point, {Pitch = 0, Yaw = yaw, Roll = 0}) then
+        closeFixtureWatch(fixture)
         onFail("Native spawn request for " .. key .. " did not confirm")
         return
     end
@@ -597,6 +591,8 @@ local function spawnFixture(s, key, point, current, onReady, onFail)
         local actor, ambiguous = claimFixture(s, fixture)
         if actor then
             fixture.actor = actor
+            native:rememberSpawn(fixture.buffer, actor)
+            closeFixtureWatch(fixture)
             onReady(actor)
         elseif ambiguous or final then
             onFail(ambiguous or ("No unique, nearby native fixture for " .. key .. " after the spawn request"))
@@ -620,16 +616,19 @@ local function combat(s)
     local point = assert(fixturePoint(s, start, away, 700, 270), "No accessible ground for the training dummy")
     local data = {samples = Json.array(), eveCrowdControl = 0, companionCrowdControl = 0, dummyCrowdControl = 0,
         approached = false, attacked = false, monsterAttacked = false, dummyRemoved = false}
-    local dummy, monster
+    local dummy, monster, dummyAddress
+    local eveAddress = assert(Actor.address(s.pawn), "Player identity unavailable")
+    local companionAddress = assert(Actor.address(actor), "Companion identity unavailable")
     local pre, post = RegisterHook(HOOK, function(context, control)
         if not s.observing then return end
         local object, kind = context:get(), control:get()
         if type(kind) ~= "number" or kind < 1 or kind > 4 then return end
-        if object == s.pawn then
+        local address = Actor.address(object)
+        if address == eveAddress then
             data.eveCrowdControl = data.eveCrowdControl + 1
-        elseif object == actor then
+        elseif address == companionAddress then
             data.companionCrowdControl = data.companionCrowdControl + 1
-        elseif dummy and object == dummy then
+        elseif address and address == dummyAddress then
             data.dummyCrowdControl = data.dummyCrowdControl + 1
         end
     end)
@@ -650,33 +649,58 @@ local function combat(s)
         end
     end
 
+    local function attackReader(unit)
+        local previousSkill, previousMove = Actor.runningSkill(unit), Actor.lastMoveType(unit)
+        return function()
+            local skill, move = Actor.runningSkill(unit), Actor.lastMoveType(unit)
+            local started = skill == true and previousSkill == false
+            if skill == nil then
+                started = previousMove ~= nil and previousMove ~= RULE_MOVEMENT and move == RULE_MOVEMENT
+            end
+            previousSkill, previousMove = skill, move
+            return started, skill, move
+        end
+    end
+
     local function observe()
+        local readCompanion = attackReader(actor)
+        local readMonster = monster and attackReader(monster)
         local startTime = os.clock()
         local initialRange = floorDistance(assert(Actor.position(actor)), assert(Actor.position(dummy)))
         data.initialDummyDistance = rounded(initialRange)
         data.minDummyDistance = rounded(initialRange)
-        local absentSince
+        local absentSince, dummyAbsentSince
         every(100, guarded(function(elapsed)
             local ready, reason = requireOrigin(s, true)
             if not ready then finish(false, reason); return end
-            if not inScene(s, actor) then
-                -- Blink skills hide a boss for a moment; only a lasting absence fails.
+            local attacked, skill, moveType = readCompanion()
+            local monsterAttack, monsterSkill, monsterMove
+            if readMonster then monsterAttack, monsterSkill, monsterMove = readMonster() end
+            local location = Actor.position(actor)
+            if not location or not Actor.inWorld(actor, s) or Actor.distance2(location, s.origin) > 50000^2
+                or Actor.hasForeignTag(actor) or Actor.taggedUid(actor) ~= entry.uid then
+                finish(false, "Companion left the scene during combat")
+                return
+            end
+            if Actor.hidden(actor) and skill ~= true then
                 absentSince = absentSince or elapsed
-                if not Actor.valid(actor) or not Actor.inWorld(actor, s) or elapsed - absentSince > 1500 then
-                    finish(false, "Companion left the scene during combat")
-                    return
-                end
+                if elapsed - absentSince > 1500 then finish(false, "Companion stayed hidden after its skill"); return end
             else
                 absentSince = nil
             end
-            local alive = inScene(s, dummy)
-            data.dummyRemoved = not alive
-            local moveType = Actor.call(actor, "GetLastMoveType")
-            local monsterMove = monster and Actor.call(monster, "GetLastMoveType")
-            if moveType == RULE_MOVEMENT then data.attacked = true end
-            if monsterMove == RULE_MOVEMENT then data.monsterAttacked = true end
-            local location = Actor.position(actor)
-            local dummyLoc = alive and Actor.position(dummy)
+            local dummyPosition = Actor.position(dummy)
+            local inWorld = Actor.valid(dummy) and Actor.inWorld(dummy, s)
+            if inWorld and not dummyPosition then finish(false, "Dummy location unavailable"); return end
+            local alive = inWorld and Actor.distance2(dummyPosition, s.origin) <= 50000^2
+            if alive and not fixtureIdentity(dummy, s.fixtures.dummy) then
+                finish(false, "Dummy ownership changed before removal could be confirmed")
+                return
+            end
+            if alive then dummyAbsentSince = nil else dummyAbsentSince = dummyAbsentSince or elapsed end
+            data.dummyRemoved = dummyAbsentSince ~= nil and elapsed - dummyAbsentSince >= 500
+            if attacked then data.attacked = true end
+            if monsterAttack then data.monsterAttacked = true end
+            local dummyLoc = alive and not Actor.hidden(dummy) and dummyPosition
             local gap = location and dummyLoc and floorDistance(location, dummyLoc)
             if gap then
                 data.minDummyDistance = math.min(data.minDummyDistance, rounded(gap))
@@ -684,7 +708,8 @@ local function combat(s)
             end
             data.samples[#data.samples + 1] = {ms = rounded(elapsed), dummyDistance = rounded(gap),
                 eveDummyDistance = dummyLoc and rounded(floorDistance(assert(Actor.position(s.pawn)), dummyLoc)),
-                moveType = moveType, monsterMoveType = monsterMove, dummyInScene = alive}
+                moveType = moveType, monsterMoveType = monsterMove, runningSkill = skill, monsterRunningSkill = monsterSkill,
+                hidden = Actor.hidden(actor), dummyInScene = alive}
             if data.eveCrowdControl > 0 and not args.attackable then
                 finish(false, "EVE received a CrowdControl event during the dummy check")
                 return
@@ -695,7 +720,7 @@ local function combat(s)
                     and "Missing the Cricket attack signal or a CrowdControl event on Tachy" or nil)
             elseif not args.attackable and (data.dummyRemoved or os.clock() - startTime >= 18) then
                 local ok = data.approached and data.attacked and data.dummyRemoved
-                finish(ok, not ok and "Missing approach, move type 5 or training-dummy removal evidence" or nil)
+                finish(ok, not ok and "Missing approach, a fresh attack signal or confirmed training-dummy removal" or nil)
             end
         end))
     end
@@ -706,6 +731,7 @@ local function combat(s)
         s.moved = true
         spawnFixture(s, "dummy", point, current, guarded(function(object)
             dummy = object
+            dummyAddress = assert(Actor.address(dummy), "Dummy identity unavailable")
             data.dummy = kit.full(dummy)
             if not args.attackable then observe(); return end
             local beside = assert(fixturePoint(s, assert(Actor.position(dummy)), away + 90, 290, 430, point),

@@ -44,6 +44,8 @@ function Config.defaults()
         restore_squad = false,
         -- On: companions and EVE never block each other.
         pass_through = true,
+        -- On: Boss squad forms use their vanilla Monster/Boss BehaviorTrees in combat when available.
+        native_ai = true,
         notices = true,
         sprint = true,
         tribe_mode = "npc",
@@ -53,7 +55,11 @@ function Config.defaults()
         features = {survival = {regen = true, regen_rate = true, revive = true, revive_delay = true},
             scaling = {daily = true}},
         keys = {
-            keyboard = {raven = "F6", tachy = "F7", scarlet = "F8", recall_all = "F9", hold_all = "F10"},
+            keyboard = {
+                raven = "F6", tachy = "F7", scarlet = "F8", recall_all = "F9", hold_all = "F10",
+                summon_all = "None", dismiss_all = "None", cycle_stance = "None",
+                toggle_pass_through = "None", summon_last_codex = "None", clear_codex = "None",
+            },
             gamepad = {
                 modifier = "Gamepad_LeftShoulder",
                 raven = "Gamepad_DPad_Left",
@@ -61,6 +67,12 @@ function Config.defaults()
                 scarlet = "Gamepad_DPad_Right",
                 recall_all = "Gamepad_DPad_Down",
                 hold_all = "Gamepad_FaceButton_Top",
+                summon_all = "None",
+                dismiss_all = "None",
+                cycle_stance = "None",
+                toggle_pass_through = "None",
+                summon_last_codex = "None",
+                clear_codex = "None",
             },
         },
     }
@@ -87,6 +99,12 @@ local function applyBindings(bindings, overrides, path)
             if type(name) ~= "string" or not name:match("^[%a][%w_]*$") then
                 return nil, path .. "." .. action .. " must be an Unreal key name"
             end
+            if name:lower() == "none" then
+                if path == "keys.gamepad" and action == "modifier" then
+                    return nil, path .. "." .. action .. " must be an Unreal key name"
+                end
+                name = "None"
+            end
             bindings[action] = name
         end
     end
@@ -100,7 +118,8 @@ local function fillLegacyHoldBindings(keys, overrides)
         local saved = overrides[group]
         missing[group] = not saved or saved.hold_all == nil
         for action, name in pairs(keys[group]) do
-            if action ~= "hold_all" or not missing[group] then used[name:lower()] = true end
+            local lookup = name:lower()
+            if lookup ~= "none" and (action ~= "hold_all" or not missing[group]) then used[lookup] = true end
         end
     end
     for _, group in ipairs(KEY_GROUPS) do
@@ -192,7 +211,7 @@ local function parse(text, fromDisk)
         if not STANCES[overrides.default_stance] then return invalid("default_stance is invalid") end
         result.default_stance = overrides.default_stance
     end
-    for _, option in ipairs({"restore_squad", "pass_through", "notices", "sprint"}) do
+    for _, option in ipairs({"restore_squad", "pass_through", "native_ai", "notices", "sprint"}) do
         local value = overrides[option]
         if value ~= nil then
             if type(value) ~= "boolean" then return invalid(option .. " must be a boolean") end
@@ -242,9 +261,11 @@ local function parse(text, fromDisk)
         for _, group in ipairs(KEY_GROUPS) do
             for action, name in pairs(result.keys[group]) do
                 local lookup = name:lower()
-                local path = "keys." .. group .. "." .. action
-                if used[lookup] then return invalid(path .. " conflicts with " .. used[lookup]) end
-                used[lookup] = path
+                if lookup ~= "none" then
+                    local path = "keys." .. group .. "." .. action
+                    if used[lookup] then return invalid(path .. " conflicts with " .. used[lookup]) end
+                    used[lookup] = path
+                end
             end
         end
     end

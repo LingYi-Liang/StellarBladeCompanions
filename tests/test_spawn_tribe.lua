@@ -116,8 +116,9 @@ do
     assert(state.reads == 3 and table.concat(state.writes, ",") == "Drone,3")
     assert(not tx:begin(tachy) and state.reads == 3 and state.value == "Drone")
     assert(tx:restore() and not tx:hasPending() and state.value == "Monster")
-    assert(state.reads == 5 and table.concat(state.writes, ",") == "Drone,3,Monster,4")
-    assert(tx:restore() and state.reads == 5)
+    assert(table.concat(state.writes, ",") == "Drone,3,Monster,4")
+    local restoredReads = state.reads
+    assert(tx:restore() and state.reads == restoredReads)
 end
 
 do

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,7 +28,13 @@ namespace StellarBladeCompanions
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
             result = result ?? new Preferences();
-            if (result.language != "en") result.language = "zh";
+            if (result.language != "en" && result.language != "zh")
+            {
+                string zone = TimeZoneInfo.Local.Id;
+                result.language = new[] { "China Standard Time", "Taipei Standard Time", "Singapore Standard Time",
+                    "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Macau", "Asia/Taipei", "Asia/Singapore", "Asia/Urumqi" }
+                    .Contains(zone, StringComparer.OrdinalIgnoreCase) ? "zh" : "en";
+            }
             return result;
         }
     }
@@ -39,9 +46,13 @@ namespace StellarBladeCompanions
         const string Host = "stellar-companions.local";
         const string Page = "https://" + Host + "/index.html";
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024, RecursionLimit = 32 };
-        readonly WebView2 web = new WebView2();
+        WebView2 web = new WebView2();
+        bool recoveringBrowser;
+        CoreWebView2Environment browserEnvironment;
+        CoreWebView2 pageCore;
         readonly System.Windows.Forms.Timer installPoll = new System.Windows.Forms.Timer { Interval = 1000 };
         readonly string appFolder = AppDomain.CurrentDomain.BaseDirectory;
+        readonly Icon productIcon;
         readonly string dataFolder, settingsPath, payload, version;
         readonly Preferences preferences;
         readonly UpdateClient updates;
@@ -52,7 +63,7 @@ namespace StellarBladeCompanions
         RuntimeBridge bridge;
         Dictionary<string, object> config;
         string installedVersion, rollbackVersion, runtimePath, lastPush, diagnostic;
-        bool installed, loaderFound, gameRunning, pageReady, acrylic, nativeDrag, installBusy, configBusy, closing;
+        bool installed, loaderFound, gameRunning, pageReady, acrylic, nativeDrag, installBusy, configBusy, autoSyncAttempted, closing;
         Rectangle lastNormal;
         int lastNormalDpi = 96;
 
@@ -66,7 +77,7 @@ namespace StellarBladeCompanions
             string savedPreferences = File.Exists(settingsPath) ? settingsPath : Path.Combine(dataFolder, "settings.json");
             preferences = Preferences.Load(savedPreferences, json);
             string feedFile = Path.Combine(appFolder, "update-url.txt");
-            updates = new UpdateClient(File.Exists(feedFile) ? Disk.Read(feedFile, 4096).Trim() : null);
+            updates = new UpdateClient(File.Exists(feedFile) ? Disk.Read(feedFile, 4096).Trim() : UpdateClient.OfficialFeed);
             string forcedGame = Environment.GetEnvironmentVariable("STELLAR_COMPANIONS_GAME");
             game = String.IsNullOrWhiteSpace(forcedGame)
                 ? Game.FromPath(preferences.gamePath) ?? Game.Detect()
@@ -74,6 +85,8 @@ namespace StellarBladeCompanions
             notices = new NoticeWindow(ForegroundGame);
 
             Text = "Stellar Companions";
+            productIcon = new Icon(Path.Combine(appFolder, "ui", "assets", "stellar-blade.ico"));
+            Icon = productIcon;
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.Sizable;
             StartPosition = FormStartPosition.Manual;
@@ -159,6 +172,11 @@ namespace StellarBladeCompanions
         protected override async void OnLoad(EventArgs args)
         {
             base.OnLoad(args);
+            await InitializePage();
+        }
+
+        async Task InitializePage()
+        {
             try
             {
                 UpdateMinimum(DeviceDpi);
@@ -167,6 +185,9 @@ namespace StellarBladeCompanions
                 await web.EnsureCoreWebView2Async(environment);
                 if (closing || IsDisposed) return;
                 var core = web.CoreWebView2;
+                pageCore = core;
+                browserEnvironment = environment;
+                environment.BrowserProcessExited += BrowserExited;
                 core.SetVirtualHostNameToFolderMapping(Host, Path.Combine(appFolder, "ui"), CoreWebView2HostResourceAccessKind.Deny);
                 core.Settings.AreDevToolsEnabled = DevToolsEnabled();
                 core.Settings.AreDefaultContextMenusEnabled = false;
@@ -198,7 +219,7 @@ namespace StellarBladeCompanions
                 core.FrameNavigationStarting += (sender, e) => e.Cancel = true;
                 core.WebMessageReceived += Receive;
                 core.ProcessFailed += PageProcessFailed;
-                RefreshInstallState(true);
+                RefreshInstallState(runtimePath == null);
                 core.Navigate(Page);
                 installPoll.Start();
             }
@@ -226,15 +247,49 @@ namespace StellarBladeCompanions
             return Environment.GetEnvironmentVariable("STELLAR_COMPANIONS_DEVTOOLS") == "1";
         }
 
-        void PageProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs args)
+        async void BrowserExited(object sender, CoreWebView2BrowserProcessExitedEventArgs args)
         {
-            // Stop posting until a page announces itself again.
+            if (sender == browserEnvironment && args.BrowserProcessExitKind == CoreWebView2BrowserProcessExitKind.Failed)
+                await RecreateBrowser();
+        }
+
+        internal async Task RecreateBrowser()
+        {
+            if (closing || IsDisposed || recoveringBrowser) return;
+            recoveringBrowser = true;
             pageReady = false;
             lastPush = null;
-            if (closing || IsDisposed) return;
-            var kind = args.ProcessFailedKind;
+            await Task.Yield();
+            try
+            {
+                if (closing || IsDisposed) return;
+                if (browserEnvironment != null) browserEnvironment.BrowserProcessExited -= BrowserExited;
+                browserEnvironment = null;
+                pageCore = null;
+                Controls.Remove(web);
+                web.Dispose();
+                web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = WindowChrome.Fallback };
+                Controls.Add(web);
+                await InitializePage();
+            }
+            finally { recoveringBrowser = false; }
+        }
+
+        void PageProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs args)
+        {
+            if (sender == pageCore) HandlePageFailure(args.ProcessFailedKind);
+        }
+
+        internal void HandlePageFailure(CoreWebView2ProcessFailedKind kind)
+        {
+            if (closing || IsDisposed || recoveringBrowser) return;
             if (kind != CoreWebView2ProcessFailedKind.RenderProcessExited
-                && kind != CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) return;
+                && kind != CoreWebView2ProcessFailedKind.RenderProcessUnresponsive
+                && kind != CoreWebView2ProcessFailedKind.BrowserProcessExited) return;
+            pageReady = false;
+            lastPush = null;
+            // The environment event signals that the failed browser has actually exited.
+            if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited) return;
             try { web.CoreWebView2.Reload(); }
             catch (InvalidOperationException) { }
             catch (System.Runtime.InteropServices.COMException) { }
@@ -307,12 +362,28 @@ namespace StellarBladeCompanions
                     try
                     {
                         Installer.VerifyRuntimeTarget(game);
-                        installedVersion = PackageStamp.Read(game.ModRoot);
+                        installedVersion = PackageStamp.ReadInstalled(game.ModRoot);
                     }
                     catch (Exception error) { diagnostic = error.Message; }
                 }
                 rollbackVersion = Installer.RollbackVersion(game);
                 ReplaceBridge(hasMod ? path : null);
+            }
+            if (!autoSyncAttempted && installed && loaderFound && !gameRunning
+                && (bridge == null || !bridge.State.connected)
+                && BundledUpdateAvailable() && Directory.Exists(payload))
+            {
+                autoSyncAttempted = true;
+                try
+                {
+                    ReleaseBridge();
+                    Installer.InstallBundled(game, payload, version);
+                    installedVersion = PackageStamp.ReadInstalled(game.ModRoot);
+                    rollbackVersion = Installer.RollbackVersion(game);
+                    diagnostic = null;
+                }
+                catch (Exception error) { diagnostic = error.Message; }
+                ReplaceBridge(path);
             }
             Push();
         }
@@ -552,10 +623,13 @@ namespace StellarBladeCompanions
                 {
                     if (updates.Configured)
                     {
-                        var offer = await updates.Check();
-                        if (installedVersion != null && PackageStamp.ParseVersion(offer.version) <= PackageStamp.ParseVersion(installedVersion)
+                        UpdateOffer offer = null;
+                        try { offer = await updates.Check(); }
+                        catch (System.Net.Http.HttpRequestException) { if (!BundledUpdateAvailable()) throw; }
+                        catch (TaskCanceledException) { if (!BundledUpdateAvailable()) throw; }
+                        if (offer != null && installedVersion != null && PackageStamp.ParseVersion(offer.version) <= PackageStamp.ParseVersion(installedVersion)
                             && !BundledUpdateAvailable()) return Result(true, "up_to_date");
-                        if (!BundledUpdateAvailable() || PackageStamp.ParseVersion(offer.version) >= PackageStamp.ParseVersion(version))
+                        if (offer != null && (!BundledUpdateAvailable() || PackageStamp.ParseVersion(offer.version) >= PackageStamp.ParseVersion(version)))
                         {
                             var bytes = await updates.Fetch(offer);
                             await Task.Run(() => Installer.InstallDownload(target, bytes, offer.version));
@@ -620,12 +694,14 @@ namespace StellarBladeCompanions
         {
             if (disposing)
             {
+                if (browserEnvironment != null) browserEnvironment.BrowserProcessExited -= BrowserExited;
                 installPoll.Dispose();
                 if (notices != null) notices.Dispose();
                 if (bridge != null) bridge.Dispose();
                 updates.Dispose();
             }
             base.Dispose(disposing);
+            if (disposing && productIcon != null) productIcon.Dispose();
         }
     }
 
@@ -646,7 +722,7 @@ namespace StellarBladeCompanions
                 {
                     if (!created)
                     {
-                        MessageBox.Show("桌面助手已打开。\nThe assistant is already open.", "Stellar Companions");
+                        WindowChrome.ActivateExistingInstance();
                         return;
                     }
                     Application.Run(new Window(dataFolder));

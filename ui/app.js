@@ -6,9 +6,14 @@
     offline: ["游戏未连接。", "The game is offline."],
     not_playable: ["回到游戏操作界面后再试。", "Return to gameplay and try again."],
     not_grounded: ["请先站在地面上。", "Stand on the ground first."],
-    dlc_unavailable: ["红莲需要 NIKKE DLC。", "Scarlet requires the NIKKE DLC."],
+    dlc_unavailable: ["红莲资源暂不可用。请确认 NIKKE DLC 已安装后重试。", "Scarlet could not be loaded. Check that the NIKKE DLC is installed and retry."],
     no_ground: ["附近没有安全落点。", "There is no safe spot nearby."],
-    spawn_timeout: ["游戏未确认召唤结果。", "The game did not confirm the summon."],
+    spawn_timeout: ["游戏未返回能确认归属的召唤单位。", "The game did not identify a unit belonging to this summon."],
+    status_unavailable: ["游戏状态文件暂时无法写入。", "The game could not write its status file."],
+    controller_failed: ["同伴控制器未能接管角色。", "The companion controller could not possess the pawn."],
+    brain_failed: ["同伴的行为树组件未能启动。", "The companion behavior component could not start."],
+    collision_failed: ["同伴碰撞状态未能确认。", "Could not confirm companion collision."],
+    visibility_failed: ["同伴显示状态未能确认。", "Could not confirm companion visibility."],
     spawn_failed: ["当前无法召唤这名同伴。", "This companion cannot be summoned right now."],
     tribe_failed: ["暂时无法确认同伴能安全入队。", "The game could not confirm that the companion can join safely."],
     config_error: ["游戏无法读取设置，已使用默认值。", "The game could not read the settings and is using defaults."],
@@ -35,6 +40,7 @@
     world_changed: ["游戏正在切换场景。", "The game is changing areas."],
     passive_only: ["这个形态只会跟随。", "This form can only follow."],
     guest_follow_only: ["这名客串同伴只能跟随。", "This guest can only follow."],
+    codex_empty: ["请先在图鉴中选择或召唤一个角色。", "Select or summon a Codex character first."],
     session_mismatch: ["游戏已重新连接，本次操作已取消。", "The game reconnected and canceled the previous action."],
     expired: ["这项操作已过期。", "This action has expired."],
     invalid_time: ["游戏与助手的时间不一致。", "The game and assistant clocks differ."],
@@ -114,6 +120,17 @@
       (!Array.isArray(commands) || commands.includes(cmd));
   }
 
+  function olderBuild(actual, expected) {
+    if (typeof actual !== "string" || typeof expected !== "string") return false;
+    const a = actual.split(".").map(Number);
+    const b = expected.split(".").map(Number);
+    if (a.length !== 3 || b.length !== 3 || a.some(Number.isNaN) || b.some(Number.isNaN)) return false;
+    for (let i = 0; i < 3; i++) {
+      if (a[i] !== b[i]) return a[i] < b[i];
+    }
+    return false;
+  }
+
   function render() {
     updateBody();
     $("#brand-sub").textContent = t("SQUAD LINK · 剑星同伴", "SQUAD LINK");
@@ -132,7 +149,13 @@
       void link.offsetWidth;
       link.classList.add("swap-state");
     }
-    $("#link-state").textContent = connected ? t("游戏已连接", "Game connected") : t("游戏未连接", "Game offline");
+    const runtimeBuild = snapshot.status?.build;
+    const bundledBuild = snapshot.settings?.packageVersion;
+    const staleRuntime = connected && olderBuild(runtimeBuild, bundledBuild);
+    $("#link-state").textContent = staleRuntime
+      ? t(`游戏已连接 · 运行中 ${runtimeBuild}（游戏内按 Ctrl+R 载入 ${bundledBuild}）`,
+          `Game connected · running ${runtimeBuild} (press Ctrl+R in game for ${bundledBuild})`)
+      : connected ? t("游戏已连接", "Game connected") : t("游戏未连接", "Game offline");
     $("#window-controls").hidden = !host;
     for (const [action, text] of Object.entries({minimize: t("最小化", "Minimize"), close: t("关闭", "Close")})) {
       const control = $(`[data-window="${action}"]`);
@@ -206,7 +229,10 @@
   }
 
   // The host waits up to 15 s for summons and squad-wide commands, 3 s for the rest.
-  const longCommands = new Set(["summon", "summon_all", "summon_guest", "recall_all", "dismiss_all"]);
+  const longCommands = new Set([
+    "summon", "summon_all", "summon_guest", "summon_last_codex", "recall_all", "dismiss_all",
+    "clear_codex", "dismiss_guest", "set_guest_combat",
+  ]);
 
   function command(cmd, args, options) {
     const expected = snapshot.status?.session;

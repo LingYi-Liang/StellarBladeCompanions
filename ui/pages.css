@@ -45,14 +45,35 @@
   font-weight: 500;
 }
 
+.binding-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 6px);
+}
+
 .binding {
   display: inline-grid;
   align-items: center;
   justify-items: center;
-  min-width: 168px;
+  min-width: 152px;
   grid-template-columns: minmax(0, 1fr);
-  max-width: calc(100% - 8px);
+  max-width: 100%;
   padding: 0 10px;
+}
+
+.binding.is-unbound kbd {
+  background: transparent;
+  border-style: dashed;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.binding-clear {
+  min-width: 28px;
+  padding: 0 6px;
+  color: var(--ink-3);
+  font: 600 13px var(--mono);
 }
 
 .binding > span {
@@ -230,7 +251,9 @@
   outline-offset: 2px;
 }
 
-#codex-filters button {
+#codex-filters button,
+#codex-roles button,
+#codex-clear {
   padding: 0 10px;
 }
 
@@ -277,16 +300,24 @@
   padding-bottom: 0;
 }
 
-#squad-guest {
+#squad-guest,
+.guest-extra-item {
   grid-template-columns: minmax(0, 1fr) auto;
   padding-block: 5px;
 }
 
-#squad-guest b {
+.guest-extra-list {
+  display: grid;
+  gap: 6px;
+}
+
+#squad-guest b,
+.guest-extra-item b {
   overflow-wrap: anywhere;
 }
 
-#squad-guest .state {
+#squad-guest .state,
+.guest-extra-item .state {
   white-space: normal;
 }
 

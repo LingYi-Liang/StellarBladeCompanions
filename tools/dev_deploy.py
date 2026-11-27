@@ -156,6 +156,7 @@ def deploy(game: Path, release: bool, dry_run: bool) -> None:
         capture_output=True, text=True,
     ).stdout.strip()
     stamp = {
+        "product": MOD_NAME,
         "version": version,
         "build": flavor,
         "git": git,

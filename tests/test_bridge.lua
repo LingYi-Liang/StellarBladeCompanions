@@ -223,8 +223,7 @@ assert(nextAck("error").code == "handler_error")
 local statusWrites = writes["rt/status.json"]
 issue("status", "status_now")
 local previousAck = files["rt/ack.json"]
-pump() -- Journal for the prior command.
-pump() -- Stage the requested status.
+pump() -- The incoming command takes priority over diagnostic journal writes.
 assert(files["rt/status.json.tmp"] and writes["rt/status.json"] == statusWrites)
 assert(files["rt/ack.json"] == previousAck and fs.exists("rt/inbox.processing.json"))
 pump() -- Commit the requested status.
@@ -241,7 +240,6 @@ fs.writeAtomic = function(path, data)
     return initialWrite(path, data)
 end
 issue("retry", "custom", {n = 3})
-pump()
 pump()
 assert(executions == 3 and fs.exists("rt/inbox.processing.json"))
 assert(nextAck("retry").ok and executions == 3)
@@ -355,3 +353,28 @@ local wall = Bridge.new{root = "wall", version = "2.1.1", flavor = "release", fs
 wall:pump(context)
 local stamp = tonumber(assert(files["wall/heartbeat.txt.tmp"]):match("^%x+ (%d+) 1\n$"))
 assert(stamp and math.abs(stamp - os.time()) <= 1, "heartbeat must carry the current wall-clock second")
+
+-- An optional journal failure must not block inbox claims or heartbeat publication.
+do
+    local attempts, original = 0, fs.writeAtomic
+    fs.writeAtomic = function(path, data)
+        if path == "rt/journal.tsv" then attempts = attempts + 1; return nil, "sharing violation" end
+        return original(path, data)
+    end
+    issue("journal-lock-first", "ping")
+    assert(nextAck("journal-lock-first").ok)
+    for _ = 1, 310 do now = now + 0.1; pump() end
+    issue("journal-lock-next", "ping")
+    assert(nextAck("journal-lock-next").code == "pong" and attempts > 0 and attempts <= 12)
+    fs.writeAtomic = original
+end
+
+do
+    failStage = "rt/status.json"
+    issue("forced-status-lock", "status_now")
+    for _ = 1, 35 do now = now + 0.1; pump() end
+    assert(read("ack").id == "forced-status-lock" and read("ack").code == "status_unavailable")
+    issue("after-status-lock", "ping")
+    assert(nextAck("after-status-lock").ok)
+    failStage = nil
+end

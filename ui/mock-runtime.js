@@ -15,9 +15,14 @@
   ];
   const scenarios = ["online", "standby", "combat", "offline", "no-dlc", "paused"];
   const commandNames = ["summon", "dismiss", "recall", "summon_all", "dismiss_all",
-    "recall_all", "hold", "reload_config", "set_stance", "status_now", "ping"];
+    "recall_all", "hold", "summon_guest", "dismiss_guest", "set_guest_combat",
+    "clear_codex", "summon_last_codex", "cycle_stance", "toggle_pass_through",
+    "reload_config", "set_stance", "status_now", "ping"];
   const bus = new EventTarget();
   const active = new Map();
+  const mockGuestSlots = ["guest", "guest_2", "guest_3", "guest_4", "guest_5", "guest_6"];
+  let mockGuests = [];
+  let mockWorldCount = 0;
   const path = "C:\\Games\\StellarBlade";
   const settings = {
     gamePath: path, gameFound: true, ue4ss: true, installed: true, installedVersion: "2.0.0",
@@ -92,6 +97,9 @@
         protocol: 2, build: settings.installedVersion, flavor: "release", session: "0000000000000001",
         world: { state: scenario === "paused" ? "paused" : "playable" },
         companions: order.filter(id => active.has(id)).map(id => active.get(id)),
+        guest: mockGuests[0] ?? null,
+        guests: mockGuests.length ? mockGuests : null,
+        worldSpawns: mockWorldCount > 0 ? {count: mockWorldCount} : null,
         features: {
           companions: roster.map(unit => ({
             ...unit, forms: forms[unit.id],
@@ -117,6 +125,48 @@
     if (!commandNames.includes(cmd)) return [false, "unknown_command"];
     if (scenario === "paused") return [false, "not_playable"];
 
+    if (cmd === "summon_guest") {
+      if (args.role === "enemy" || args.role === "wild") {
+        mockWorldCount = Math.min(12, mockWorldCount + 1);
+        return [true, "ok", {row: args.row, role: args.role, count: mockWorldCount}];
+      }
+      const used = new Set(mockGuests.map(item => item.id));
+      let slot = mockGuestSlots.find(id => !used.has(id));
+      if (!slot) {
+        slot = mockGuests.shift().id;
+      }
+      mockGuests.push({id: slot, row: args.row, state: "following", distance: 400, canFight: true, fight: true});
+      return [true, "ok", {id: slot, row: args.row, role: "ally"}];
+    }
+    if (cmd === "dismiss_guest") {
+      if (!mockGuests.length) return [false, "not_active"];
+      if (args.id) {
+        const index = mockGuests.findIndex(item => item.id === args.id);
+        if (index < 0) return [false, "not_active"];
+        mockGuests.splice(index, 1);
+      } else if (args.row) {
+        const before = mockGuests.length;
+        mockGuests = mockGuests.filter(item => item.row !== args.row);
+        if (mockGuests.length === before) return [false, "not_active"];
+      } else {
+        mockGuests.pop();
+      }
+      return [true, "ok"];
+    }
+    if (cmd === "set_guest_combat") {
+      if (!mockGuests.length) return [false, "not_active"];
+      const targets = args.id ? mockGuests.filter(item => item.id === args.id) : mockGuests;
+      if (!targets.length) return [false, "not_active"];
+      for (const item of targets) item.fight = Boolean(args.fight);
+      return [true, "ok", {fight: Boolean(args.fight)}];
+    }
+    if (cmd === "clear_codex") {
+      if (!mockWorldCount && !mockGuests.length) return [false, "not_active"];
+      const cleared = mockWorldCount + mockGuests.length;
+      mockWorldCount = 0;
+      mockGuests = [];
+      return [true, "ok", {cleared}];
+    }
     if (cmd === "hold") {
       if (args.id !== undefined && !order.includes(args.id)) return [false, "invalid_id"];
       const units = args.id === undefined ? [...active.values()] : [active.get(args.id)].filter(Boolean);
@@ -141,13 +191,7 @@
           const unit = companion(id);
           unit.form = args.form ?? unit.form;
           if (!forms[id].some(form => form.form === unit.form)) code = "invalid_form";
-          else {
-            active.set(id, unit);
-            if (unit.form === "infected" || unit.form === "beast") {
-              unit.stance = "passive";
-              code = "passive_only";
-            }
-          }
+          else active.set(id, unit);
         }
       } else if (!active.has(id)) {
         if (!batch) code = "not_active";
@@ -211,9 +255,7 @@
         config = structuredClone(msg.config);
         store("config", JSON.stringify(config));
         for (const unit of active.values()) {
-          if (unit.form !== "infected" && unit.form !== "beast") {
-            unit.stance = config.companions[unit.id].stance;
-          }
+          unit.stance = config.companions[unit.id].stance;
         }
         return [true, connected() ? "saved" : "saved_offline", { saved: true }];
       case "saveSettings":

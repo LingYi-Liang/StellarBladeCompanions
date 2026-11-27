@@ -3,6 +3,7 @@
 -- nil and a reason. Pass only audited skills and the effective stance.
 -- installNative(actor, tree) starts an already resolved game tree as-is.
 
+local Roster = require("sc_roster")
 local Tree = {}
 local SERIAL_KEY = "__StellarCompanionsTreeSerial"
 local TARGET = 1
@@ -10,7 +11,7 @@ local MAX_HP = 2
 local DUMMY_HP = 10
 local NOT_TARGETED = "NotTargeted_Infinite"
 local AT_MOST, ABOVE, AT_LEAST = 3, 4, 5
-local CHASE_RANGE = 800
+local CHASE_RANGE = 2600
 local DASH_TIMER = "SC_Timer_Dash"
 local DASH_INITIALIZED = "SC_DashInitialized"
 local paths = {
@@ -29,12 +30,15 @@ local paths = {
     random = "/Script/SB.SBBTDecorator_SbRandom",
     stat = "/Script/SB.SBBTDecorator_SbCheckActorStat",
     effect = "/Script/SB.SBBTTask_SbUseEffect",
+    relation = "/Script/SB.SBBTDecorator_SbCheckTarget",
     timer = "/Script/SB.SBBTDecorator_SbUseableTime",
     resetTimer = "/Script/SB.SBBTTask_SbUseableTimeReset",
     blackboardCheck = "/Script/SB.SBBTDecorator_SbBlackboard",
     blackboardSet = "/Script/SB.SBBTTask_SbBlackboard",
 }
+local CLASS_CACHE_KEY = "__StellarCompanionsTreeClasses"
 local classes
+local ownedTrees = setmetatable({}, {__mode = "k"})
 
 local function valid(object)
     return object ~= nil and object:IsValid() == true
@@ -58,12 +62,24 @@ end
 
 local function nativeClass(kind)
     if not classes then
-        -- These are native classes in the already loaded AI and SB packages.
-        -- Warm both branches on the initial install, including passive trees.
-        classes = {}
-        for key, path in pairs(paths) do
-            local ok, value = pcall(StaticFindObject, path)
-            if ok then classes[key] = value end
+        local shared = rawget(_G, CLASS_CACHE_KEY)
+        if type(shared) == "table" and shared.finder == StaticFindObject and type(shared.classes) == "table" then
+            classes = shared.classes
+            for key, path in pairs(paths) do
+                if not valid(classes[key]) then
+                    local ok, value = pcall(StaticFindObject, path)
+                    classes[key] = ok and value or nil
+                end
+            end
+        else
+            -- These are native classes in the already loaded AI and SB packages.
+            -- Warm both branches on the initial install, including passive trees.
+            classes = {}
+            for key, path in pairs(paths) do
+                local ok, value = pcall(StaticFindObject, path)
+                if ok then classes[key] = value end
+            end
+            rawset(_G, CLASS_CACHE_KEY, {finder = StaticFindObject, classes = classes})
         end
     end
     return checkObject(classes[kind], paths[kind])
@@ -115,6 +131,8 @@ end
 
 local function targetGuards(tree, name, hpComparison, maxRange, minRange)
     local guards = {
+        -- Stock M_Skulling_AI and M_Antlion_AI use this decorator with Enemy (2).
+        construct("relation", tree, name .. "Enemy", {TargetRelation = 2}),
         construct("alive", tree, name .. "Alive", { ActorType = TARGET, CheckType = 0 }),
         construct("stat", tree, name .. "MaxHP", {
             ActorType = TARGET, CheckStat = MAX_HP, CheckValue = DUMMY_HP,
@@ -143,7 +161,7 @@ end
 
 local function useSkill(tree, name, skill, postStep)
     local hit = construct("skill", tree, name, {
-        bUseSkillCommand = true, SkillComboType = 1, bSubTarget = false, bUsePostStep = postStep,
+        bUseSkillCommand = true, SkillComboType = 1, bSubTarget = false, bAutoTarget = false, bUsePostStep = postStep,
     })
     setSingleName(hit, "SkillName", skill)
     return hit
@@ -151,7 +169,7 @@ end
 
 local function waitAfterAttack(tree, name, fallback)
     return construct("waitRandom", tree, name, {
-        MinTime = fallback and 0.4 or 0.2, MaxTime = fallback and 0.9 or 0.5, bReturnSucceeded = true,
+        MinTime = fallback and 0.15 or 0.08, MaxTime = fallback and 0.35 or 0.2, bReturnSucceeded = true,
     })
 end
 
@@ -168,7 +186,8 @@ local function approvedGroups(definition, skills)
         for _, group in ipairs(combat.groups) do
             local names = {}
             for _, skill in ipairs(group.skills) do
-                if approved[skill] then names[#names + 1] = skill end
+                if not approved[skill] then break end
+                names[#names + 1] = skill
             end
             if #names > 0 then groups[#groups + 1] = { skills = names, range = group.range, weight = group.weight } end
         end
@@ -176,7 +195,7 @@ local function approvedGroups(definition, skills)
     local dash = combat and combat.dash
     local fallback = #groups == 0
     if fallback then
-        local range = math.max(300, combat and combat.approach or 240)
+        local range = math.max(360, (combat and combat.approach or 200) + 120)
         for _, skill in ipairs(definition.skills or skills) do
             if approved[skill] and (not dash or skill ~= dash.skill) then
                 groups[#groups + 1] = { skills = {skill}, range = range, weight = 1 }
@@ -186,10 +205,14 @@ local function approvedGroups(definition, skills)
     return groups, dash and approved[dash.skill] and dash, fallback
 end
 
-local function buildMelee(tree, approach, groups, fallback)
+local function buildMelee(tree, approach, groups, fallback, holding)
     local melee = construct("sequence", tree, "SC_Melee")
-    appendChild(melee, 1, "ChildTask", moveToTarget(tree, "SC_MoveEnemy", approach),
-        targetGuards(tree, "SC_MoveEnemy", ABOVE, CHASE_RANGE))
+    local first = 1
+    if not holding then
+        appendChild(melee, first, "ChildTask", moveToTarget(tree, "SC_MoveEnemy", approach),
+            targetGuards(tree, "SC_MoveEnemy", ABOVE, CHASE_RANGE))
+        first = first + 1
+    end
 
     local selector = construct("selector", tree, "SC_Skills")
     local remainingWeight = 0
@@ -221,12 +244,12 @@ local function buildMelee(tree, approach, groups, fallback)
         appendChild(selector, i, "ChildComposite", option, guards)
         remainingWeight = remainingWeight - group.weight
     end
-    appendChild(melee, 2, "ChildComposite", selector)
-    appendChild(melee, 3, "ChildTask", waitAfterAttack(tree, "SC_MeleeWait", fallback))
+    appendChild(melee, first, "ChildComposite", selector)
+    appendChild(melee, first + 1, "ChildTask", waitAfterAttack(tree, "SC_MeleeWait", fallback))
     return melee
 end
 
-local function appendDash(tree, targets, dash)
+local function appendDash(tree, targets, dash, firstSlot)
     -- The stock Tachy tree seeds the timer once and lets the availability
     -- decorator use the cycle value on later visits.
     local setup = construct("sequence", tree, "SC_DashSetup")
@@ -240,37 +263,53 @@ local function appendDash(tree, targets, dash)
     setupGuards[#setupGuards + 1] = construct("blackboardCheck", tree, "SC_DashCheckInitialized", {
         KeyName = DASH_INITIALIZED, ActorType = 0, CompareOP = 0, VarType = 0, IntValue = 0,
     })
-    appendChild(targets, 2, "ChildComposite", setup, setupGuards)
+    appendChild(targets, firstSlot, "ChildComposite", setup, setupGuards)
 
     local sequence = construct("sequence", tree, "SC_Dash")
-    -- Use the dash range for the path gate so the normal close approach
-    -- cannot move the companion inside the dash's minimum range first.
-    appendChild(sequence, 1, "ChildTask", moveToTarget(tree, "SC_MoveForDash", dash.max_range),
-        targetGuards(tree, "SC_MoveForDash", ABOVE, dash.max_range, dash.min_range))
+    -- Approach comfortably inside dash.max_range so float stop tolerance never
+    -- leaves the companion just outside the SC_DashHit range decorator.
+    local approach = math.max(dash.min_range + 50, dash.max_range - 50)
+    appendChild(sequence, 1, "ChildTask", moveToTarget(tree, "SC_MoveForDash", approach),
+        targetGuards(tree, "SC_MoveForDash", ABOVE, CHASE_RANGE, dash.min_range))
     local guards = targetGuards(tree, "SC_DashHit", ABOVE, dash.max_range, dash.min_range)
-    guards[#guards + 1] = construct("timer", tree, "SC_DashReady", { KeyName = DASH_TIMER })
     appendChild(sequence, 2, "ChildTask", useSkill(tree, "SC_DashHit", dash.skill, false), guards)
     appendChild(sequence, 3, "ChildTask", waitAfterAttack(tree, "SC_DashWait"))
-    appendChild(targets, 3, "ChildComposite", sequence)
+    local gate = targetGuards(tree, "SC_DashGate", ABOVE, CHASE_RANGE, dash.min_range)
+    gate[#gate + 1] = construct("timer", tree, "SC_DashCanApproach", { KeyName = DASH_TIMER })
+    appendChild(targets, firstSlot + 1, "ChildComposite", sequence, gate)
 end
 
-local function buildFight(tree, definition, skills)
-    local groups, dash, fallback = approvedGroups(definition, skills)
-    local fight = construct("sequence", tree, "SC_Fight")
-    local detect = construct("detect", tree, "SC_DetectEnemy", {
-        bEnemy = true, bAlly = false, bSubTarget = false, FindOP = 0, TargetCancel = 0,
+local function detectEnemy(tree, name, order)
+    local node = construct("detect", tree, name, {
+        bEnemy = true, bAlly = false, bDead = false, bComa = false,
+        bSubTarget = false, FindOP = order, TargetCancel = 0,
     })
-    setSingleName(detect, "NoneEffectAliasArray", NOT_TARGETED, true)
-    appendChild(fight, 1, "ChildTask", detect)
+    setSingleName(node, "NoneEffectAliasArray", NOT_TARGETED, true)
+    return node
+end
 
+local function buildFight(tree, definition, skills, holding)
+    local groups, dash, fallback = approvedGroups(definition, skills)
+    if holding then dash = nil end
+    if #groups == 0 and not dash then return nil end
+    local fight = construct("sequence", tree, "SC_Fight")
+    appendChild(fight, 1, "ChildTask", detectEnemy(tree, "SC_DetectEnemy", 0))
+
+    -- Invisible level helper dummies (MaxHP <= 10) receive NotTargeted_Infinite
+    -- so the nearest-enemy detector skips them on the next round instead of getting
+    -- stuck between a nearby helper and a distant boss outside CHASE_RANGE.
     local targets = construct("selector", tree, "SC_Targets")
     local ignore = construct("effect", tree, "SC_IgnoreDummy", { bSelfActor = false, bSubTarget = false })
     setSingleName(ignore, "EffectAlias", NOT_TARGETED)
     appendChild(targets, 1, "ChildTask", ignore, targetGuards(tree, "SC_IgnoreDummy", AT_MOST))
-    if dash then appendDash(tree, targets, dash) end
+    local nextSlot = 2
+    if dash then
+        appendDash(tree, targets, dash, nextSlot)
+        nextSlot = nextSlot + 2
+    end
     if #groups > 0 then
-        local approach = definition.combat and definition.combat.approach or 240
-        appendChild(targets, dash and 4 or 2, "ChildComposite", buildMelee(tree, approach, groups, fallback))
+        local approach = definition.combat and definition.combat.approach or 200
+        appendChild(targets, nextSlot, "ChildComposite", buildMelee(tree, approach, groups, fallback, holding))
     end
     appendChild(fight, 2, "ChildComposite", targets)
     return fight
@@ -294,30 +333,60 @@ local function start(controller, brain, tree)
 end
 
 local function install(actor, definition, stance, uid, skills)
-    local combat = stance == "assist" or stance == "retaliate"
+    local holding = stance == "guard"
+    local combat = holding or stance == "assist" or stance == "retaliate"
     assert(combat or stance == "passive", "Invalid tree stance")
     assert(not combat or type(skills) == "table" and #skills > 0, "Combat tree needs audited skills")
     assert(type(uid) == "string" and uid ~= "" or type(uid) == "number", "Invalid companion uid")
 
     local controller, brain = companionBrain(actor)
+    local cache = ownedTrees[actor] or {}
+    ownedTrees[actor] = cache
+    local sensing = not combat and definition and definition.canSense == true
+    local kind = holding and "guard" or combat and "combat" or sensing and "sense" or "passive"
+    if not sameObject(cache.controller, controller) or cache.uid ~= uid or cache.skills ~= skills then
+        cache.passive, cache.sense, cache.combat, cache.guard, cache.current = nil, nil, nil, nil, nil
+        cache.controller, cache.uid, cache.skills = controller, uid, skills
+    end
+    local previous = cache[kind]
+    if valid(previous) then
+        if cache.current == kind and sameObject(cache.brain, brain) and brain.IsRunning and brain:IsRunning() then return true end
+        local restarted = start(controller, brain, previous)
+        cache.current, cache.brain = kind, brain
+        return restarted
+    end
     local serial = (rawget(_G, SERIAL_KEY) or 0) + 1
     rawset(_G, SERIAL_KEY, serial)
     local tree = construct("tree", controller, "SC_Tree_" .. tostring(uid) .. "_" .. serial)
     local root = construct("selector", tree, "SC_Root")
     local idleIndex = 1
     if combat then
-        appendChild(root, 1, "ChildComposite", buildFight(tree, definition, skills))
+        local fight = buildFight(tree, definition, Roster.playableSkills(definition, skills), holding)
+        assert(fight or holding, "No complete audited attack can start from this stance")
+        if fight then
+            appendChild(root, 1, "ChildComposite", fight)
+            idleIndex = 2
+        end
+    elseif sensing then
+        local sense = construct("sequence", tree, "SC_Sense")
+        appendChild(sense, 1, "ChildTask", detectEnemy(tree, "SC_SenseEnemy", 0))
+        appendChild(sense, 2, "ChildTask", construct("wait", tree, "SC_SenseWait", {
+            WaitTime = 0.25, bReturnSucceeded = true,
+        }))
+        appendChild(root, 1, "ChildComposite", sense)
         idleIndex = 2
     end
     appendChild(root, idleIndex, "ChildTask", construct("wait", tree, "SC_Idle", {
-        WaitTime = 0.25, bReturnSucceeded = true,
+        WaitTime = 0.1, bReturnSucceeded = true,
     }))
     checkObject(tree, "tree").RootNode = checkObject(root, "root node")
     assert(sameObject(checkObject(tree, "tree").RootNode, root), "RootNode readback mismatch")
 
     -- No graph writes follow attachment. Starting within this callback keeps
     -- the native behavior tree manager from losing the new tree to GC.
-    return start(controller, brain, tree)
+    start(controller, brain, tree)
+    cache[kind], cache.current, cache.brain = tree, kind, brain
+    return true
 end
 
 function Tree.install(actor, definition, stance, uid, skills)
@@ -327,6 +396,7 @@ function Tree.install(actor, definition, stance, uid, skills)
 end
 
 function Tree.installNative(actor, tree)
+    if ownedTrees[actor] then ownedTrees[actor].current = nil end
     local ok, result = pcall(function()
         assert(checkObject(tree, "native tree"):IsA(nativeClass("tree")), "Expected a BehaviorTree")
         local controller, brain = companionBrain(actor)

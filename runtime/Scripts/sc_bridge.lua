@@ -87,6 +87,7 @@ local function field(value)
 end
 
 function Bridge:remember(id, ack)
+    if self.acks[id] then self.acks[id] = ack; return end
     self.ackHead = self.ackHead % ACK_LIMIT + 1
     local prior = self.ackOrder[self.ackHead]
     if prior then self.acks[prior] = nil end
@@ -102,7 +103,8 @@ function Bridge:queue(request, ok, code, message, data, cache, forceStatus)
         at = math.floor(self.epoch()), data = data,
     })
     if cache then self:remember(id, ack) end
-    self.pending = {ack = ack, forceStatus = forceStatus, request = request, code = code}
+    self.pending = {ack = ack, forceStatus = forceStatus, request = request, code = code,
+        statusDeadline = forceStatus and self.clock() + 2}
 end
 
 function Bridge:accept(request, ctx)
@@ -232,6 +234,10 @@ end
 function Bridge:flushCommand(now, writeSlot)
     local pending = self.pending
     if not pending.ackPublished then
+        if pending.forceStatus and now >= pending.statusDeadline then
+            self:queue(pending.request, false, "status_unavailable", "The game could not publish its status.", nil, true)
+            pending = self.pending
+        end
         if pending.forceStatus then
             self:refreshStatus()
             if now >= (self.statusRetryAt or -math.huge) and writeSlot() then self:stageStatus(now) end
@@ -301,17 +307,19 @@ function Bridge:pump(ctx, writeSlot)
         return
     end
     if self.pending then self:flushCommand(now, writeSlot); return end
-    if self.journalDirty then
-        if writeSlot() and self:write("journal.tsv", table.concat(self.journal, "\n") .. "\n") then
-            self.journalDirty = false
-        end
-        return
-    end
     local inbox, processing = self.root .. "/inbox.json", self.root .. "/inbox.processing.json"
     if not self.inflight and self.fs.exists(inbox) and self.fs.claim(inbox, processing) then
         local request = Json.decode(self.fs.read(processing, COMMAND_LIMIT))
         self:accept(request, ctx)
         if self.pending then self:flushCommand(now, writeSlot) end
+        return
+    end
+    if self.journalDirty and now >= (self.journalRetryAt or 0) and writeSlot() then
+        if self:write("journal.tsv", table.concat(self.journal, "\n") .. "\n") then
+            self.journalDirty, self.journalRetryAt = false, nil
+        else
+            self.journalRetryAt = now + 3
+        end
         return
     end
     -- Encoding waits for a pump that did not also summarize perf.

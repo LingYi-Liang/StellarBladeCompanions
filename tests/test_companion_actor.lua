@@ -113,13 +113,14 @@ do
 end
 
 do
-    -- A class that fails to load is not loaded again in the same session.
+    -- A content mount can make a previous miss available without reloading the mod.
     local loads = 0
     local env = {StaticFindObject = function() return nil end, LoadAsset = function() loads = loads + 1 end}
     local finder = Actor.new(env, {order = {}})
     local def = {classPath = "/Game/Missing/CH_X.CH_X_C"}
     assert(finder:resolveClass(def, true) == nil and loads == 2)
-    assert(finder:resolveClass(def, true) == nil and loads == 2, "missing class is remembered")
+    env.StaticFindObject = function() return object({}) end
+    assert(finder:resolveClass(def, true) and loads == 2, "retry must discover the mounted class")
 end
 
 do
@@ -182,7 +183,183 @@ do
     local unsupported = Actor.new({})
     local absent = unsupported:watchSpawn(raven)
     unsupported:finishSpawn(raven, absent)
-    assert(#absent == 0)
+    assert(absent == nil, "unobservable spawns must never issue a native create request")
 end
 
 print("companion actor adapters passed")
+
+do
+    local Actor, Roster = require("sc_companion_actor"), require("sc_roster")
+    local function valid(fields)
+        fields.IsValid = function() return true end
+        return fields
+    end
+    local paths = 0
+    local nav = valid{
+        K2_ProjectPointToNavigation = function(_, _, point, out)
+            out.ProjectedLocation = {X = point.X, Y = point.Y, Z = 0}
+            return true
+        end,
+        FindPathToLocationSynchronously = function()
+            paths = paths + 1
+            return valid{IsPartial = function() return true end}
+        end,
+    }
+    local adapter = Actor.new({StaticFindObject = function() return nav end}, Roster)
+    adapter:resolveNavigation()
+    local camera = valid{
+        GetCameraLocation = function() return {X = -250, Y = 0, Z = 150} end,
+        GetCameraRotation = function() return {Yaw = 0, Pitch = 0} end,
+    }
+    local ctx = {
+        controller = valid{PlayerCameraManager = camera},
+        pawn = valid{
+            K2_GetActorLocation = function() return {X = 0, Y = 0, Z = 90} end,
+            K2_GetActorRotation = function() return {Yaw = 0} end,
+        },
+    }
+    local units = {Roster.tachy, Roster.raven, Roster.scarlet, {id = "guest", slotAngle = 140, slotRadius = 400}}
+    local done = {}
+    for _ = 1, 24 do
+        adapter:beginNavigationPump("world")
+        local before = paths
+        for _, unit in ipairs(units) do
+            if not done[unit.id] then
+                local spot, _, _, reason = adapter:placement(unit, ctx, true)
+                assert(not spot)
+                done[unit.id] = reason == "no_ground"
+            end
+        end
+        assert(paths - before <= 2, "squad-wide limit for synchronous path queries")
+    end
+    assert(paths == 37 and done.guest and done.raven and done.tachy and done.scarlet)
+end
+
+-- Read only a real lock on our actor. A cosmetic gaze and EVE's lock are not substitutes.
+do
+    local world = object({GetAddress = function() return 42 end})
+    local function unit(id, z)
+        return object({
+            GetAddress = function() return id end, GetWorld = function() return world end, Tags = {},
+            bottom = {X = 0, Y = 20, Z = z},
+            GetActorBottomLocation = function(self) return self.bottom end,
+        })
+    end
+    local member, foe, eve = unit(20, 0), unit(30, 0), unit(40, 0)
+    local observed, visible, closed = foe, true, false
+    local traces = 0
+    local ctrl = object({LineOfSightTo = function(_, target)
+        traces = traces + 1
+        assert(target == foe)
+        return visible
+    end})
+    local nav = object({NavigationRaycast = function() return closed end})
+    local adapter = Actor.new({StaticFindObject = function() return nav end})
+    adapter:resolveNavigation()
+    local ctx, entry = {pawn = eve, worldKey = "42"}, {actor = member}
+    member.GetController = function() return ctrl end
+    member.GetLockOnTargetCharacter = function() return observed end
+    member.GetLookAtTargetCharacter = function() error("gaze is not an attack lock") end
+    local function check(now)
+        adapter:beginNavigationPump(ctx.worldKey)
+        return adapter:lockBarrier(entry, ctx, now)
+    end
+    assert(not check(0))
+    visible, closed = false, true
+    assert(not check(0.5))
+    assert(check(1) == "obstructed", "two actual blocked sight and navigation observations")
+    closed = false
+    assert(not check(1.5), "a clear navigation corridor should not be rejected for cover alone")
+    foe.bottom.Z = 500
+    assert(check(2) == "floor", "compare feet, not a tall enemy's capsule center")
+    observed = eve
+    assert(check(2.5) == "friendly")
+    observed = nil
+    assert(check(3) == "friendly" and not check(3.5), "lost lock is held briefly to avoid rapid rearming")
+    assert(traces == 4)
+end
+
+-- Stellar Blade adds a second boolean to AActor::SetActorEnableCollision.
+do
+    local pawn = object({
+        bHidden = false, collision = true,
+        SetActorHiddenInGame = function(self, hidden) self.bHidden = hidden end,
+        SetActorEnableCollision = function(self, enabled, ...)
+            assert(select("#", ...) == 1 and (...) == false)
+            self.collision = enabled
+        end,
+        GetActorEnableCollision = function(self) return self.collision end,
+    })
+    assert(Actor.visibility(pawn, true) and pawn.bHidden and not pawn.collision)
+    assert(Actor.visibility(pawn, false) and not pawn.bHidden and pawn.collision)
+    pawn.SetActorEnableCollision = function() end
+    local ok, reason = Actor.visibility(pawn, true)
+    assert(not ok and reason == "collision_failed", "a void call alone does not confirm collision")
+end
+
+-- Non-story CDO tags (PhotoModeSubjectTag_*, Boss tags) must not block claiming, while story tags do.
+-- Pass-through configures and restores extra collision capsules, ASBCharacter push flags, and player channels.
+-- Lock barrier enforces EVE-centered combat leash (14m idle / 18m in battle).
+do
+    local function tag(name) return {ToString = function() return name end} end
+    assert(not Actor.hasStoryTag(object({Tags = {tag("PhotoModeSubjectTag_Adam"), tag("Boss_Raven")}})))
+    assert(Actor.hasStoryTag(object({Tags = {tag("N_Tachy")}})))
+    assert(Actor.hasStoryTag(object({Tags = {tag("Plot")}})))
+    assert(Actor.hasStoryTag(object({Tags = {tag("StoryTakeover")}})))
+
+    local ignored, chanResp = {}, {2, 2}
+    local function prim(idx, chan)
+        return object({
+            GetCollisionObjectType = function() return chan end,
+            GetCollisionResponseToChannel = function(_, c) assert(c == 5); return chanResp[idx] end,
+            SetCollisionResponseToChannel = function(_, c, v) assert(c == 5); chanResp[idx] = v end,
+            IgnoreActorWhenMoving = function(_, target, on) ignored[idx] = {target = target, on = on} end,
+        })
+    end
+    local rootComp, bodyComp = prim(1, 3), prim(2, 3)
+    local eveRoot = prim(3, 5)
+    local compActor = object({
+        bIgnoreCharacterCollision = false, bDisableLocationFromOverlapCollision = false, bDisableMoveCollisionOverlap = false,
+        OverlapBodyCollision = bodyComp,
+        K2_GetRootComponent = function() return rootComp end,
+    })
+    local eveActor = object({K2_GetRootComponent = function() return eveRoot end})
+    local state = {}
+    assert(Actor.passThrough(compActor, eveActor, true, state))
+    assert(compActor.bIgnoreCharacterCollision and compActor.bDisableLocationFromOverlapCollision and compActor.bDisableMoveCollisionOverlap)
+    assert(ignored[1].on and ignored[2].on and ignored[3].on and chanResp[1] == 0 and chanResp[2] == 0)
+    assert(Actor.passThrough(compActor, eveActor, false, state))
+    assert(not compActor.bIgnoreCharacterCollision and not compActor.bDisableLocationFromOverlapCollision and not compActor.bDisableMoveCollisionOverlap)
+    assert(not ignored[1].on and not ignored[2].on and not ignored[3].on and chanResp[1] == 2 and chanResp[2] == 2)
+
+    local world = object({GetAddress = function() return 77 end})
+    local eve = object({GetAddress = function() return 1 end, GetWorld = function() return world end,
+        GetActorBottomLocation = function() return {X = 0, Y = 0, Z = 0} end})
+    local foe = object({GetAddress = function() return 2 end, GetWorld = function() return world end, Tags = {},
+        pos = {X = 1900, Y = 0, Z = 0}, GetActorBottomLocation = function(self) return self.pos end})
+    local ally = object({GetAddress = function() return 3 end, GetWorld = function() return world end,
+        GetActorBottomLocation = function() return {X = 200, Y = 0, Z = 0} end,
+        GetController = function() return object({LineOfSightTo = function() return true end}) end,
+        GetLockOnTargetCharacter = function() return foe end})
+    local checker = Actor.new({StaticFindObject = function() return object({NavigationRaycast = function() return false end}) end})
+    checker:resolveNavigation()
+    local entry, ctx = {actor = ally}, {pawn = eve, worldKey = "77"}
+    checker:beginNavigationPump("77")
+    local barrier, hasEnemy = checker:lockBarrier(entry, ctx, 1, false)
+    assert(barrier == "leash" and not hasEnemy, "19m target outside combat exceeds 18m leash")
+    checker:beginNavigationPump("77")
+    barrier, hasEnemy = checker:lockBarrier(entry, ctx, 2, true)
+    assert(barrier == nil and hasEnemy == true, "19m target in combat is within 30m leash")
+    foe.pos = {X = 3100, Y = 0, Z = 0}
+    checker:beginNavigationPump("77")
+    barrier, hasEnemy = checker:lockBarrier(entry, ctx, 3, true)
+    assert(barrier == "leash" and not hasEnemy, "31m target in combat exceeds 30m leash")
+
+    -- An airborne Boss companion executing an aerial leap (6m up) must not veto a grounded foe on EVE's floor as 'floor'.
+    foe.pos = {X = 400, Y = 0, Z = 0}
+    ally.CharacterMovement = object({IsMovingOnGround = function() return false end})
+    ally.GetActorBottomLocation = function() return {X = 200, Y = 0, Z = 650} end
+    checker:beginNavigationPump("77")
+    barrier, hasEnemy = checker:lockBarrier(entry, ctx, 4, true)
+    assert(barrier == nil and hasEnemy == true, "airborne Boss leap must not trigger false floor veto")
+end

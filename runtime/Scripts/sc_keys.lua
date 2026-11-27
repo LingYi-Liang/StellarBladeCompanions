@@ -5,7 +5,21 @@ local Keys = {}
 Keys.__index = Keys
 
 local DEBOUNCE_SECONDS = 0.3
-local ACTIONS = {"raven", "tachy", "scarlet", "recall_all", "hold_all"}
+local ACTIONS = {
+    "raven", "tachy", "scarlet", "recall_all", "hold_all",
+    "summon_all", "dismiss_all", "cycle_stance", "toggle_pass_through",
+    "summon_last_codex", "clear_codex",
+}
+local DIRECT_COMMANDS = {
+    recall_all = "recall_all",
+    hold_all = "hold",
+    summon_all = "summon_all",
+    dismiss_all = "dismiss_all",
+    cycle_stance = "cycle_stance",
+    toggle_pass_through = "toggle_pass_through",
+    summon_last_codex = "summon_last_codex",
+    clear_codex = "clear_codex",
+}
 local GROUPS = {"keyboard", "gamepad"}
 
 function Keys.new(env, onCommand, config)
@@ -18,6 +32,7 @@ function Keys:configure(config)
     local previous = self.byName
     local byName, bindings = {}, {}
     local function key(name, action)
+        if type(name) ~= "string" or name == "" or name:lower() == "none" then return nil end
         local index = name:lower()
         local old = previous[index]
         local entry = {name = name, action = action, fkey = old and old.fkey,
@@ -29,8 +44,9 @@ function Keys:configure(config)
     self.modifier = key(config.keys.gamepad.modifier)
     for _, group in ipairs(GROUPS) do
         local entries = {}
-        for index, action in ipairs(ACTIONS) do
-            entries[index] = key(config.keys[group][action], action)
+        for _, action in ipairs(ACTIONS) do
+            local entry = key(config.keys[group][action], action)
+            if entry then entries[#entries + 1] = entry end
         end
         bindings[group] = entries
     end
@@ -62,10 +78,9 @@ local function poll(self, now, controller, entries, continuous)
         entry.held = held
         if pressed and now >= entry.nextPress then
             entry.nextPress = now + DEBOUNCE_SECONDS
-            if entry.action == "recall_all" then
-                self.onCommand("recall_all", {})
-            elseif entry.action == "hold_all" then
-                self.onCommand("hold", {})
+            local direct = DIRECT_COMMANDS[entry.action]
+            if direct then
+                self.onCommand(direct, {})
             else
                 self.onCommand("toggle", {id = entry.action})
             end

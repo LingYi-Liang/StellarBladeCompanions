@@ -168,6 +168,26 @@ do
     f.expect(3, "hold")
     f.expect(4, "hold")
     assert(f.keyNames.F7 == 1, "unchanged bindings reuse their native FKey")
+    assert(f.keyNames.None == nil and f.reads.None == nil, "unbound None actions are never polled")
+end
+
+do
+    local config = Config.parse([[{"keys":{"keyboard":{
+        "raven":"None","summon_all":"G","dismiss_all":"H","cycle_stance":"J",
+        "toggle_pass_through":"K","summon_last_codex":"L","clear_codex":"P"
+    }}}]])
+    assert(not config.config_error)
+    local f = fixture(config)
+    f.tick(0)
+    f.held.G, f.held.H, f.held.J, f.held.K, f.held.L, f.held.P = true, true, true, true, true, true
+    f.tick(0.4)
+    f.expect(1, "summon_all")
+    f.expect(2, "dismiss_all")
+    f.expect(3, "cycle_stance")
+    f.expect(4, "toggle_pass_through")
+    f.expect(5, "summon_last_codex")
+    f.expect(6, "clear_codex")
+    assert(f.reads.F6 == nil and f.reads.None == nil)
 end
 
 print("sc_keys passed")

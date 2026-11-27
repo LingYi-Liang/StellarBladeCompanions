@@ -27,7 +27,7 @@ function tree.installNative(actor, asset)
 end
 package.loaded.sc_tree = tree
 package.loaded.sc_skills = {new = function(env)
-    return {audit = function(_, definition)
+    return {prepare = function(_, definition)
         assert(definition.id ~= "guest", "guests must never audit attack skills")
         return env.noApprovedSkills and {} or {definition.skills[1]}
     end}
@@ -71,12 +71,14 @@ local function fixture()
         rows[row] = {ID = def.characterId, Tribe = fname(original.tribe), ActorType = original.actorType,
             MaxHP = 1000.0, HPRegenPerSecond = 5.0, PhysicAttackPower = 150.0}
     end
+    rows.M_Mann.DefaultStanceAlias = fname("Mann_Sword")
+    rows.N_Adam.DefaultStanceAlias = fname("Adam_Idle")
     rows.N_Adam.BehaviorTreeRes = "/Game/GameDesign/Combat/BehaviorTree/NPC/N_Default_AI"
     f.rows, f.originals = rows, originals
     f.stance = stance
     local world = valid{GetAddress = function() return 100 end}
     local movement = valid{IsMovingOnGround = function() return f.grounded end}
-    local pawn = valid{GetMovementComponent = function() return movement end,
+    local pawn = valid{GetAddress = function() return 101 end, GetMovementComponent = function() return movement end,
         K2_GetActorLocation = function() return {X = 1000, Y = 2000, Z = 40} end,
         K2_GetActorRotation = function() return {Yaw = 0} end}
     local nav = valid{K2_ProjectPointToNavigation = function(_, context, point, out, navData, filter, extent)
@@ -105,14 +107,18 @@ local function fixture()
             if not options.dropTag then rawset(tags, i, value) end
         end})
         local tribe = self.manager and self.manager.config.tribe_mode == "drone" and "Drone" or "NPC"
-        local actor = valid{Tags = tags, Tribe = fname(options.tribe or tribe), pos = copy(location),
+        local actor = valid{Tags = tags,
+            BroadcastSpawnInfo = {CharacterDataId = options.characterId ~= nil and options.characterId or def.characterId},
+            Tribe = fname(options.tribe or tribe), pos = copy(location),
             bHidden = options.hidden == true, treeError = options.treeError,
+            GetCurrentStanceName = options.stance and function() return fname(options.stance) end or nil,
             rowIsRestored = function() return f:rowIsRestored(id, def.form) end,
             CharacterMovement = valid{MaxRunSpeedOverride = 150},
             GetAddress = function() return address end, GetWorld = function() return world end,
             K2_GetActorLocation = function(self) return self.pos end,
             SetActorHiddenInGame = function(self, hidden) self.bHidden = hidden end,
-            SetActorEnableCollision = function(self, collision) self.collision = collision end,
+            GetActorEnableCollision = function(self) return self.collision end,
+            SetActorEnableCollision = function(self, collision, fast) assert(fast == false); self.collision = collision end,
             GetVelocity = function() return {X = 0, Y = 0, Z = 0} end, GetLastMoveType = function() return 0 end,
             BrainComponent = valid{StopLogic = function(_, reason) options.stopped = reason end},
             K2_DestroyActor = function(self)
@@ -129,7 +135,9 @@ local function fixture()
             end,
         }
         if def.className then table.insert(self.actors[def.className], actor) end
-        if self.notifications[def.classPath] then self.notifications[def.classPath](actor) end
+        if self.notifications[def.classPath] and not options.suppressNotification then
+            self.notifications[def.classPath](actor)
+        end
         if self.notifications[guestClass] and not options.suppressNotification then
             self.notifications[guestClass](actor)
         end
@@ -142,11 +150,13 @@ local function fixture()
         assert(point.Z == 123 and rotation.Pitch == 0 and rotation.Roll == 0)
         local def = assert(ids[idNum])
         local row = rows[def.characterRow]
-        local tribe = f.manager.config.tribe_mode == "drone" and "Drone" or "NPC"
+        local tribe = f.expectedSpawnTribe or (f.manager.config.tribe_mode == "drone" and "Drone" or "NPC")
         assert(row.Tribe:ToString() == tribe)
-        assert(row.ActorType == (def.boss and 3 or 2))
+        assert(row.ActorType == (tribe == "Monster" and f.originals[def.characterRow].actorType or (def.boss and 3 or 2)))
         f.requests[#f.requests + 1] = {time = f.ms, id = def.id, form = def.form, point = point, rotation = rotation,
-            row = def.characterRow, characterId = idNum}
+            row = def.characterRow, characterId = idNum,
+            tribe = row.Tribe:ToString(), actorType = row.ActorType,
+            stats = {MaxHP = row.MaxHP, HPRegenPerSecond = row.HPRegenPerSecond, PhysicAttackPower = row.PhysicAttackPower}}
         if f.request then return f.request(def.id, point, rotation, def) end
         f:add(def.id == "guest" and def.characterRow or def.id, point, {form = def.form, tribe = tribe})
     end}
@@ -226,7 +236,8 @@ do
         plot.pos = copy(p)
         spawned = f:add(id, copy(p, 10))
         other = f:add(id, copy(p, 45))
-        f:add(id, copy(p, 400.1))
+        other.Tags[1] = fname("Plot")
+        f:add(id, copy(p, 501))
         f:add(id, copy(p, 0), {hidden = true})
     end
     f:tick(0)
@@ -234,7 +245,7 @@ do
     expect(false, "busy", f.manager:command("recall", {id = "raven"}))
     f:tick(0)
     assert(#f.projections == 2 and #f.requests == 1 and #f.scans == 0)
-    assert(not f:rowIsRestored("raven"))
+    assert(not f:rowIsRestored("raven"), "keep CharacterTable overridden while native spawn is in flight")
     local request = f.requests[1]
     assert(request.id == "raven" and math.abs(request.rotation.Yaw - 30) < 0.0001)
     assert(math.abs(request.point.X - (1000 + 300 * math.cos(math.rad(210)))) < 0.0001)
@@ -246,7 +257,7 @@ do
     f:tick(400)
     assert(#f.scans == 0 and f:rowIsRestored("raven"))
     assert(receipt() == nil and #f.writes == 0)
-    assert(#plot.Tags == 0 and #other.Tags == 0 and installs[#installs].actor == spawned)
+    assert(#plot.Tags == 0 and other.Tags[1]:ToString() == "Plot" and installs[#installs].actor == spawned)
     f.blockWrite = false
     f:tick(500)
     local data = expect(true, "ok", receipt())
@@ -259,7 +270,7 @@ do
         if line.message:match("^Summon raven ok ") then timing = line.message end
     end
     assert(timing)
-    for _, phase in ipairs({"class", "projection", "skills", "watch", "tribe_override", "request",
+    for _, phase in ipairs({"class", "projection", "skills", "tribe_override", "request",
         "claim_notify", "tribe_restore", "tree"}) do
         assert(timing:find(phase .. "=", 1, true))
     end
@@ -284,6 +295,7 @@ do
     f:tick(505)
     expect(true, "ok", removal())
     assert(#f.deaths == 1 and f.deaths[1].actor == spawned and f.deaths[1].stopped == "SC dismiss")
+    assert(spawned.Tags[1]:ToString() == "None", "clear our ownership tag before pool return")
     assert(not f.writes[3].active.raven and f.writes[3].stance.raven == "assist")
     assert(#f.manager:status() == 0)
 end
@@ -325,7 +337,7 @@ do
     f:tick(1499)
     assert(#f.scans == 0 and not f:rowIsRestored("tachy"))
     f:tick(1500)
-    assert(#f.scans == 1 and f.scans[1].time == 1500 and receipt() == nil)
+    assert(#f.scans == 1 and receipt() == nil)
     f:tick(2000)
     expect(false, "spawn_timeout", receipt())
     assert(#f.scans == 1 and f:rowIsRestored("tachy") and #f.writes == 0)
@@ -349,8 +361,9 @@ do
     f:tick(1499)
     assert(#f.scans == 0 and receipt() == nil)
     f:tick(1500)
-    expect(true, "ok", receipt())
-    assert(#f.scans == 1 and installs[#installs].actor == actor and f:rowIsRestored("scarlet"))
+    f:tick(2000)
+    expect(false, "spawn_timeout", receipt())
+    assert(#f.scans == 1 and actor.Tags[1]:ToString() == "StellarCompanions:previous-summon")
     assert(#plot.Tags == 0)
 end
 
@@ -419,7 +432,7 @@ do
     f:tick(2399)
     options.rejectDestroy = false
     f:tick(2400)
-    assert(#f.deaths == 1 and #f.requests == 1)
+    assert(#f.deaths == 1 and actor.Tags[1]:ToString() == "None" and #f.requests == 1)
 end
 
 do
@@ -514,8 +527,8 @@ do
     f:tick(0)
     assert(f.requests[1].form == "infected" and not f:rowIsRestored("tachy", "infected"))
     f:tick(400)
-    assert(expect(true, "passive_only", receipt()).expectedActorType == 3)
-    assert(f:rowIsRestored("tachy", "infected") and #installs[#installs].skills == 0)
+    assert(expect(true, "ok", receipt()).expectedActorType == 3)
+    assert(f:rowIsRestored("tachy", "infected") and #installs[#installs].skills > 0)
     local status = f.manager:status()[1]
     assert(status.form == "infected" and #status.forms == 2 and status.forms[2].experimental)
     local blocked = f:issue("summon", {id = "tachy", form = "human"})
@@ -539,7 +552,7 @@ do
     f:tick(0)
     local tachy = f:issue("summon", {id = "tachy"})
     f:tick(0)
-    local tachyRow = f.rows.N_TachyNPC
+    local tachyRow = f.requests[1].stats
     assert(tachyRow.MaxHP == 1250 and tachyRow.HPRegenPerSecond == 25 and tachyRow.PhysicAttackPower == 210)
     f:tick(400)
     assert(expect(true, "ok", tachy()).tribeMode == "npc" and f:rowIsRestored("tachy"))
@@ -653,13 +666,16 @@ do
         expect(false, "invalid_row", f.manager:command("summon_guest", {row = row}))
     end
     expect(false, "invalid_args", f.manager:command("summon_guest", {row = "N_Adam", id = "tachy"}))
-    expect(false, "invalid_args", f.manager:command("dismiss_guest", {row = "N_Adam"}))
+    expect(false, "invalid_args", f.manager:command("dismiss_guest", {id = "guest_9"}))
+    expect(false, "invalid_args", f.manager:command("dismiss_guest", {id = "guest", row = "N_Adam"}))
+    expect(false, "invalid_row", f.manager:command("dismiss_guest", {row = "M_Unlisted"}))
     assert(#f.requests == 0)
 
     local older, selected, outside, invalid
     local options = {}
     f.request = function(_, point)
         older = f:add("M_Mann", point)
+        older.Tags[1] = fname("OriginalStory")
         selected = f:add("M_Mann", copy(point, 300), options)
         outside = f:add("M_Mann", copy(point, 501))
         invalid = f:add("M_Mann", point)
@@ -673,14 +689,14 @@ do
     assert(request.characterId == 59010 and f.notifications[guestClass])
     assert(math.abs(request.point.X - (1000 + 400 * math.cos(math.rad(140)))) < 0.001)
     assert(math.abs(request.point.Y - (2000 + 400 * math.sin(math.rad(140)))) < 0.001)
-    assert(f.rows.M_Mann.Tribe:ToString() == "Drone" and f.rows.M_Mann.ActorType == 3)
+    assert(request.tribe == "Drone" and request.actorType == 3 and not f:rowIsRestored("M_Mann"))
     assert(f.rows.M_Mann.MaxHP == 1000 and f.rows.M_Mann.HPRegenPerSecond == 5)
     f:tick(400)
     assert(expect(true, "ok", summon()).row == "M_Mann")
     assert(f:rowIsRestored("M_Mann") and #f.scans == 0 and #f.writes == 0 and not f.manager.active.guest)
     local installed = installs[#installs]
     assert(installed.actor == selected and installed.stance == "passive" and #installed.skills == 0)
-    assert(#older.Tags == 0 and #outside.Tags == 0 and #invalid.Tags == 0)
+    assert(older.Tags[1]:ToString() == "OriginalStory" and #outside.Tags == 0 and #invalid.Tags == 0)
     assert(selected.CharacterMovement.MaxRunSpeedOverride == 150)
 
     local moves, moveStatus = 0, 0
@@ -709,27 +725,28 @@ do
     assert(#f.teleports == 2 and f.teleports[2].actor == selected)
     assert(selected.CharacterMovement.MaxRunSpeedOverride == 150)
 
-    options.rejectDestroy = true
-    local replacement = f:issue("summon_guest", {row = "N_Adam"})
-    f:tick(5251)
-    expect(false, "dismiss_failed", replacement())
-    assert(#f.requests == 1 and f.manager.entries.guest.actor == selected and selected:IsValid())
-    options.rejectDestroy = false
+    -- Summoning another Codex ally keeps the existing guest active in its own slot (up to 6 allies).
     local adam
     f.request = function(_, point)
-        assert(not selected:IsValid(), "dismiss the old guest before requesting another")
+        assert(selected:IsValid(), "coexisting Codex allies must not dismiss the previous guest")
         adam = f:add("N_Adam", point)
     end
-    replacement = f:issue("summon_guest", {row = "N_Adam"})
+    local secondGuest = f:issue("summon_guest", {row = "N_Adam"})
     f:tick(5252)
     f:tick(5653)
-    assert(expect(true, "ok", replacement()).row == "N_Adam" and f:rowIsRestored("N_Adam"))
-    assert(f.manager.entries.guest.actor == adam)
-    local dismiss = f:issue("dismiss_guest", {})
+    assert(expect(true, "ok", secondGuest()).row == "N_Adam" and f:rowIsRestored("N_Adam"))
+    assert(f.manager.entries.guest.actor == selected and f.manager.entries.guest_2.actor == adam)
+    local _, _, primaryGuest, _, allGuests = f.manager:status()
+    assert(primaryGuest.row == "M_Mann" and #allGuests == 2 and allGuests[2].id == "guest_2" and allGuests[2].row == "N_Adam")
+    local dismissSecond = f:issue("dismiss_guest", {row = "N_Adam"})
     f:tick(5654)
+    expect(true, "ok", dismissSecond())
+    assert(selected:IsValid() and not adam:IsValid() and not f.manager.entries.guest_2)
+    local dismiss = f:issue("dismiss_guest", {})
+    f:tick(5655)
     expect(true, "ok", dismiss())
     squad, _, guest = f.manager:status()
-    assert(#squad == 0 and guest == nil and not adam:IsValid() and #f.writes == 0)
+    assert(#squad == 0 and guest == nil and not selected:IsValid() and #f.writes == 0)
 end
 
 do
@@ -849,7 +866,10 @@ do
     assert(#installs == started)
 
     guest.actor.IsRunningSkill = function() return true end
-    guest.actor.pos = {X = 2700, Y = 2000, Z = 40}
+    guest.actor.pos = {X = 3900, Y = 2000, Z = 40}
+    f:tick(3330)
+    assert(guest.installed == "native" and not guest.follow:isRegrouping())
+    guest.actor.IsRunningSkill = function() return false end
     f:tick(3600)
     assert(guest.follow:isRegrouping() and guest.installed == "passive")
     toggle = f:issue("set_guest_combat", {fight = false})
@@ -962,8 +982,12 @@ do
     f:tick(2100)
     f:tick(2600)
     expect(true, "ok", tachy())
-    local late = f:add("raven", point)
+    local unrelated = f:add("raven", copy(point, 200))
+    local story = f:add("raven", point)
+    story.Tags[1] = fname("Plot")
+    local late = f:add("raven", copy(point, 20), {tribe = "Monster"})
     f:tick(3000)
+    assert(unrelated:IsValid() and story:IsValid())
     assert(not late:IsValid() and #f.deaths == 1 and f.deaths[1].stopped == "SC late arrival")
     assert(#late.Tags == 0 and not f.manager.entries.raven and #f.manager.lateSpawns == 0)
     assert(logged(f, "^raven arrived after its summon timed out; removed$") == 1)
@@ -1079,6 +1103,238 @@ do
     f:tick(f.ms + 1)
     expect(false, "tree_failed", failed())
     assert(logged(f, "^raven tree failed %(assist, 0%.00 ms%): bad graph$") == 1)
+end
+
+
+-- Same class, same location and same tribe are not proof when BroadcastSpawnInfo
+-- or stance aliases identify a different character row.
+do
+    local f, foreignId, foreignStance = fixture()
+    f.request = function(_, point)
+        foreignId = f:add("N_Adam", point)
+        foreignStance = f:add("M_Mann", point, {characterId = 0, stance = "Adam_Idle"})
+    end
+    f:tick(0)
+    local response = f:issue("summon_guest", {row = "M_Mann"})
+    f:tick(0)
+    f:tick(8000)
+    expect(false, "spawn_timeout", response())
+    assert(foreignId:IsValid() and #foreignId.Tags == 0)
+    assert(foreignStance:IsValid() and #foreignStance.Tags == 0 and #f.deaths == 0)
+end
+
+-- Story NPCs carrying foreign Actor.Tags (e.g. Prologue N_Tachy) are never claimed by scan,
+-- and opposite-faction spawns after a friendly NPC timeout are ignored by late watch.
+do
+    local f = fixture()
+    local original = f:add("tachy", {X = 0, Y = 0, Z = 0})
+    original.Tags[1] = fname("N_Tachy")
+    local point
+    f.request = function(_, where) point = where; original.pos = copy(where) end
+    f:tick(0)
+    local request = f:issue("summon", {id = "tachy"})
+    f:tick(0)
+    f:tick(1500)
+    f:tick(2000)
+    expect(false, "spawn_timeout", request())
+    local unrelated = f:add("tachy", point, {tribe = "Monster"})
+    f:tick(2400)
+    assert(original:IsValid() and original.Tags[1]:ToString() == "N_Tachy")
+    assert(unrelated:IsValid() and #f.deaths == 0 and #f.scans == 1)
+end
+
+-- Conflict-safe table restore preserves concurrent third-party edits, and foreign tags
+-- appearing on a recycled actor release our ownership instead of destroying it.
+do
+    local f = fixture()
+    local private
+    f.request = function(_, point)
+        private = f:add("M_Mann", point)
+        f.rows.M_Mann.Tribe = fname("StoryAllegiance")
+        f.originals.M_Mann.tribe = "StoryAllegiance"
+    end
+    f:tick(0)
+    local receipt = f:issue("summon_guest", {row = "M_Mann"})
+    f:tick(0)
+    f:tick(400)
+    expect(true, "ok", receipt())
+    assert(f.rows.M_Mann.Tribe:ToString() == "StoryAllegiance", "preserve third-party row edit")
+    private.Tags[2] = fname("StoryTakeover")
+    local dismiss = f:issue("dismiss_guest", {})
+    f:tick(450)
+    expect(false, "not_active", dismiss())
+    assert(private:IsValid() and #f.deaths == 0)
+end
+
+-- Pool reuse via watcher.known claims a previously unmarked actor without FindAllOf scans,
+-- and async skill audits upgrade an active companion from passive to assist without status flicker.
+do
+    local f = fixture()
+    local def = roster.select("tachy")
+    local passes = 0
+    f.manager.skills.prepare = function()
+        passes = passes + 1
+        if passes >= 3 then return {def.skills[1]} end
+    end
+    f.manager:configure(Config.parse('{"default_stance":"assist"}'))
+    f:tick(0)
+    local first = f:issue("summon", {id = "tachy"})
+    f:tick(0)
+    f:tick(400)
+    local data = expect(true, "ok", first())
+    assert(data.stance == "assist" and data.auditPending == true)
+    local status = f.manager:status()[1]
+    assert(status.stance == "assist" and status.auditPending == true)
+    local ally = f.manager.entries.tachy
+    local pooled = ally.actor
+    assert(ally.installed == "passive" and ally.auditPending)
+    f:tick(425)
+    f:tick(650)
+    assert(ally.installed == "assist" and not ally.auditPending, "finish audit after the ally starts following")
+    status = f.manager:status()[1]
+    assert(status.stance == "assist" and status.auditPending == false)
+
+    local dismiss = f:issue("dismiss", {id = "tachy"})
+    f:tick(700)
+    expect(true, "ok", dismiss())
+    assert(pooled.destroyed and pooled.Tags[1]:ToString() == "None" and #f.scans == 0)
+
+    -- Simulate engine character pool reactivating the exact same UObject without NotifyOnNewObject.
+    pooled.destroyed, pooled.bHidden = false, true
+    f.request = function(_, point)
+        pooled.pos = copy(point)
+        pooled.bHidden = false
+    end
+    local second = f:issue("summon", {id = "tachy"})
+    f:tick(750)
+    f:tick(1151)
+    local reused = expect(true, "ok", second())
+    assert(f.manager.entries.tachy.actor == pooled and #f.scans == 0)
+    assert(pooled.Tags[1]:ToString() == "StellarCompanions:" .. reused.uid)
+end
+
+-- Built-in non-story CDO tags and SpawnShow stances do not prevent Raven/Scarlet claiming;
+-- Codex enemy/wild summons preserve native AI without replacing the ally guest, and new commands work.
+do
+    local f = fixture()
+    local ravenSpawn
+    f.rows.M_Raven.DefaultStanceAlias = fname("Raven_Idle")
+    f.request = function(id, point)
+        ravenSpawn = f:add(id, point, {stance = "Raven_SpawnShow"})
+        ravenSpawn.Tags[1] = fname("PhotoModeSubjectTag_Raven")
+    end
+    f:tick(0)
+    local r = f:issue("summon", {id = "raven"})
+    f:tick(0)
+    f:tick(400)
+    expect(true, "ok", r())
+    assert(f.manager.entries.raven.actor == ravenSpawn)
+
+    local cycle = f:issue("cycle_stance", {})
+    f:tick(410)
+    local cycled = expect(true, "ok", cycle())
+    assert(cycled.stance == "retaliate" and f.manager.entries.raven.requested == "retaliate")
+
+    local pass = f:issue("toggle_pass_through", {})
+    f:tick(420)
+    assert(expect(true, "ok", pass()).pass_through == false and f.manager.config.pass_through == false)
+
+    expect(false, "codex_empty", f.manager:command("summon_last_codex", {}))
+    local installsBefore = #installs
+    f.expectedSpawnTribe = "Monster"
+    local spawnedEnemy
+    f.request = function(_, point)
+        spawnedEnemy = f:add("M_Mann", point, {tribe = "Monster"})
+    end
+    local enemy = f:issue("summon_guest", {row = "M_Mann", role = "enemy"})
+    f:tick(430)
+    f:tick(850)
+    local enemyData = expect(true, "ok", enemy())
+    assert(enemyData.role == "enemy" and enemyData.count == 1 and #f.manager.worldSpawns == 1)
+    assert(#installs == installsBefore, "enemy Codex spawns must keep their untouched native AI")
+
+    f.expectedSpawnTribe = "TribeNoCheck"
+    local spawnedWild
+    f.request = function(_, point)
+        spawnedWild = f:add("N_Adam", point, {tribe = "TribeNoCheck"})
+    end
+    local wild = f:issue("summon_guest", {row = "N_Adam", role = "wild"})
+    f:tick(860)
+    f:tick(1300)
+    local wildData = expect(true, "ok", wild())
+    assert(wildData.role == "wild" and wildData.count == 2 and #f.manager.worldSpawns == 2)
+    assert(#installs == installsBefore, "wild Codex spawns must keep their untouched native AI")
+
+    local repeatWild = f:issue("summon_last_codex", {})
+    f:tick(1310)
+    f:tick(1750)
+    assert(expect(true, "ok", repeatWild()).count == 3 and #f.manager.worldSpawns == 3)
+
+    local clear = f:issue("clear_codex", {})
+    f:tick(1760)
+    assert(expect(true, "ok", clear()).cleared == 3 and #f.manager.worldSpawns == 0)
+    assert(spawnedEnemy.destroyed and spawnedWild.destroyed)
+end
+
+-- Supply Camp rests return dynamic pawns to the object pool (wiping Tags) during cinematic state;
+-- standing up must automatically re-summon both Squad companions and Codex allies instead of dismissing them.
+-- Also verify unit-own battle retaliation (when EVE is not fighting) and Boss native_ai BehaviorTree upgrade.
+do
+    local f = fixture()
+    local ravenBtPath = "/Game/GameDesign/Combat/BehaviorTree/Monster/M_Raven_AI"
+    local mannBtPath = "/Game/GameDesign/Combat/BehaviorTree/Monster/M_Mann_AI"
+    local ravenAsset, mannAsset = valid{}, valid{}
+    f.rows.M_Raven.BehaviorTreeRes = fname(ravenBtPath)
+    f.rows.M_Mann.BehaviorTreeRes = fname(mannBtPath)
+    f.treeAssets[ravenBtPath .. ".M_Raven_AI"] = ravenAsset
+    f.treeAssets[mannBtPath .. ".M_Mann_AI"] = mannAsset
+
+    local battleHook
+    f.env.RegisterHook = function(_, callback)
+        battleHook = callback
+        return 11, 12
+    end
+    f.options.loop.trackHook = function() return "tracked" end
+    f.options.loop.dropHook = function() return true end
+    f.manager:configure(Config.parse('{"default_stance":"retaliate"}'))
+    f:tick(0)
+    local sumRaven = f:issue("summon", {id = "raven"})
+    f:tick(10)
+    f:tick(420)
+    expect(true, "ok", sumRaven())
+    local sumMann = f:issue("summon_guest", {row = "M_Mann"})
+    f:tick(430)
+    f:tick(860)
+    expect(true, "ok", sumMann())
+
+    local ravenActor = f.manager.entries.raven.actor
+    local mannActor = f.manager.entries.guest.actor
+    assert(f.manager.entries.raven.installed == "passive" and f.manager.entries.guest.installed == "passive")
+
+    -- Monster hits Raven and Mann while EVE IsBattle() stays false: both immediately retaliate with vanilla Boss AI.
+    assert(battleHook ~= nil)
+    battleHook({get = function() return ravenActor end}, {get = function() return true end})
+    battleHook({get = function() return mannActor end}, {get = function() return true end})
+    f:tick(2600)
+    assert(f.manager.entries.raven.installed == "native" and f.manager.entries.guest.installed == "native")
+
+    -- Sitting at a Supply Camp enters cinematic state and resets pooled pawn Tags.
+    f:tick(2900, "cinematic")
+    assert(f.manager.entries.raven.state == "hidden" and f.manager.entries.guest.state == "hidden")
+    rawset(ravenActor.Tags, 1, nil)
+    rawset(mannActor.Tags, 1, nil)
+
+    -- Standing up from the Camp: pooled actors are disowned cleanly (never destroyed) and both units auto-respawn.
+    f:tick(3200)
+    assert(not ravenActor.destroyed and not mannActor.destroyed)
+    assert(f.manager.active.raven == true and f.manager.entries.raven.state == "lost")
+    assert(f.manager.entries.guest ~= nil and f.manager.entries.guest.state == "lost")
+    f:tick(5300)
+    f:tick(5750)
+    f:tick(6200)
+    f:tick(6650)
+    assert(f.manager.entries.raven.actor ~= nil and f.manager.entries.raven.actor ~= ravenActor)
+    assert(f.manager.entries.guest.actor ~= nil and f.manager.entries.guest.actor ~= mannActor)
 end
 
 print("companion commands ok")

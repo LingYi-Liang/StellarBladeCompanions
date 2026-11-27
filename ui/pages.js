@@ -5,7 +5,12 @@
   const actions = [
     ["raven", "渡鸦", "Raven"], ["tachy", "迅驰", "Tachy"],
     ["scarlet", "红莲", "Scarlet"], ["recall_all", "全体召回", "Recall all"],
-    ["hold_all", "全体待命", "Hold all"]
+    ["hold_all", "全体待命", "Hold all"],
+    ["summon_all", "全体召唤", "Summon all"], ["dismiss_all", "全体解散", "Dismiss all"],
+    ["cycle_stance", "切换战斗指令", "Cycle combat stance"],
+    ["toggle_pass_through", "切换同伴穿透", "Toggle walk-through"],
+    ["summon_last_codex", "再次召唤图鉴角色", "Repeat last Codex summon"],
+    ["clear_codex", "清理图鉴召唤物", "Clear Codex summons"]
   ];
   const padButtons = [
     ["FaceButton_Bottom", "A"], ["FaceButton_Right", "B"], ["FaceButton_Left", "X"], ["FaceButton_Top", "Y"],
@@ -81,8 +86,12 @@
     })[char]);
   }
 
+  function isUnbound(name) {
+    return typeof name !== "string" || !name || name.toLowerCase() === "none";
+  }
+
   function keyLabel(name) {
-    if (typeof name !== "string") return "—";
+    if (isUnbound(name)) return "—";
     return labels.get(name.toLowerCase()) ?? name;
   }
 
@@ -97,9 +106,11 @@
   }
 
   function findConflict(keys, device, action, name) {
+    if (isUnbound(name)) return null;
     for (const group of ["keyboard", "gamepad"]) {
       for (const [otherAction, otherKey] of Object.entries(keys[group])) {
         if (group === device && otherAction === action) continue;
+        if (isUnbound(otherKey)) continue;
         if (otherKey.toLowerCase() === name.toLowerCase()) return otherAction;
       }
     }
@@ -107,16 +118,24 @@
   }
 
   function bindingButton(device, action) {
-    const key = keyLabel(context.config.keys[device][action]);
-    const combination = device === "gamepad" && action !== "modifier";
+    const raw = context.config.keys[device][action];
+    const unbound = isUnbound(raw);
+    const key = unbound ? t("未设置", "Unbound") : keyLabel(raw);
+    const combination = !unbound && device === "gamepad" && action !== "modifier";
     const modifier = combination ? keyLabel(context.config.keys.gamepad.modifier) : "";
     const binding = combination ? modifier + " + " + key : key;
-    return `<button type="button" class="ghost binding" data-bind="${device}:${action}"
+    const clearButton = !unbound && action !== "modifier"
+      ? `<button type="button" class="ghost binding-clear" data-clear-bind="${device}:${action}"
+          title="${html(t("清除快捷键", "Clear shortcut"))}"
+          aria-label="${html(t("清除", "Clear") + " " + actionName(action) + " · " +
+            (device === "keyboard" ? t("键盘", "Keyboard") : t("手柄", "Controller")))}">×</button>`
+      : "";
+    return `<span class="binding-cell"><button type="button" class="ghost binding${unbound ? " is-unbound" : ""}" data-bind="${device}:${action}"
       aria-label="${html(t("录制", "Record") + " " + actionName(action) + " · " +
         (device === "keyboard" ? t("键盘", "Keyboard") : t("手柄", "Controller")) + " · " + binding)}"
       title="${html(binding)}" aria-pressed="false">
       <span class="binding-key">${combination ? `<kbd>${html(modifier)}</kbd><span>+</span>` : ""}<kbd>${html(key)}</kbd></span>
-      <span class="binding-listen" aria-hidden="true">${recordLabel(device)}</span></button>`;
+      <span class="binding-listen" aria-hidden="true">${recordLabel(device)}</span></button>${clearButton}</span>`;
   }
 
   function card(title, subtitle, body, wide = false) {
@@ -136,7 +155,7 @@
             <th scope="col">${t("键盘", "Keyboard")}</th><th scope="col">${t("手柄组合键", "Controller combo")}</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
-          <p class="desc">${t("点选键位后按下新键。按 Esc 取消录制。", "Select a binding and press a new key or button. Press Esc to cancel.")}</p>
+          <p class="desc">${t("点选键位后按下新键；按 Esc 取消录制，点右侧 × 可清除快捷键。", "Select a binding and press a new key or button. Press Esc to cancel, or click × to unbind.")}</p>
           <p class="aux-note" data-binding-note role="status" aria-live="polite"></p>`, true)}
         ${card(t("手柄修饰键", "Controller modifier"), "MODIFIER", `
           <div class="row"><div><span>${t("所有手柄组合共用", "Shared by all controller combos")}</span>
@@ -147,10 +166,13 @@
 
   function installButtons(state) {
     const unavailable = !state.gameFound || !state.ue4ss || state.gameRunning || state.installBusy;
+    const updateLabel = state.bundledUpdateAvailable && state.packageVersion
+      ? t(`更新至 ${state.packageVersion}`, `Update to ${state.packageVersion}`)
+      : t("检查更新", "Check for updates");
     const controls = [
       ["install", t("安装", "Install"), unavailable],
       ["uninstall", t("卸载", "Uninstall"), unavailable || !state.installed],
-      ["update", t("检查更新", "Check for updates"), unavailable || !(state.updateConfigured || state.bundledUpdateAvailable)],
+      ["update", updateLabel, unavailable || !(state.updateConfigured || state.bundledUpdateAvailable)],
       ["rollback", t("回退", "Roll back"), unavailable || !state.rollbackAvailable]
     ];
     return `<div class="aux-actions">${controls.map(([id, label, disabled]) =>
@@ -230,6 +252,10 @@
             <small>${t("同伴不会挡住伊芙，伊芙可以直接穿过她们。", "Companions never block EVE; she walks right through them.")}</small></div>
             <button type="button" class="sw" role="switch" data-pass-through aria-checked="${config.pass_through}"
               aria-label="${t("同伴可穿透", "Walk through companions")}"></button></div>
+          <div class="row aux-restore"><div><span>${t("原版高攻 AI", "Vanilla Boss AI")}</span>
+            <small>${t("Boss 同伴参战时启用原版高欲望 AI 连招与追击。", "Use high-aggression vanilla Boss AI movesets in combat.")}</small></div>
+            <button type="button" class="sw" role="switch" data-native-ai aria-checked="${config.native_ai !== false}"
+              aria-label="${t("原版高攻 AI", "Vanilla Boss AI")}"></button></div>
           <div class="row aux-restore"><span>${notices}</span>
             <button type="button" class="sw" role="switch" data-notices aria-checked="${config.notices}"
               aria-label="${notices}"></button></div>`)}
@@ -252,8 +278,8 @@
     const scrollTop = oldGrid?.scrollTop ?? 0;
     const details = Array.from(root.querySelectorAll("details"), entry => entry.open);
     const focused = root.contains(document.activeElement) ? document.activeElement : null;
-    const focusAttrs = ["data-bind", "data-language", "data-tribe", "data-restore", "data-pass-through", "data-notices",
-      "data-operation", "data-scenario", "name", "data-reset-keys"];
+    const focusAttrs = ["data-bind", "data-language", "data-tribe", "data-restore", "data-pass-through",
+      "data-native-ai", "data-notices", "data-operation", "data-scenario", "name", "data-reset-keys"];
     const focusAttr = focusAttrs.find(attr => focused?.hasAttribute(attr));
     const focusValue = focusAttr ? focused.getAttribute(focusAttr) : null;
     const range = focused?.name === "gamePath" ? [focused.selectionStart, focused.selectionEnd] : null;
@@ -398,6 +424,13 @@
     if (!button || button.disabled) return;
     const data = button.dataset;
     if (data.bind) startRecording(data.bind);
+    else if (data.clearBind) {
+      finishRecording();
+      const [device, action] = data.clearBind.split(":");
+      if (action !== "modifier" && context.config.keys[device][action] !== "None") {
+        void context.saveConfig(config => { config.keys[device][action] = "None"; });
+      }
+    }
     else if (data.resetKeys !== undefined) {
       finishRecording();
       void context.saveConfig(config => { config.keys = window.SCConfig.defaults().keys; });
@@ -408,6 +441,8 @@
       void context.saveConfig(config => { config.restore_squad = !config.restore_squad; });
     } else if (data.passThrough !== undefined) {
       void context.saveConfig(config => { config.pass_through = !config.pass_through; });
+    } else if (data.nativeAi !== undefined) {
+      void context.saveConfig(config => { config.native_ai = config.native_ai === false; });
     } else if (data.notices !== undefined) {
       void context.saveConfig(config => { config.notices = !config.notices; });
     } else if (data.language && data.language !== context.snapshot.settings?.language) {
@@ -443,7 +478,7 @@
         ? JSON.stringify([t("zh", "en"), config.keys])
         : JSON.stringify([t("zh", "en"), snapshot.settings, snapshot.connected, snapshot.scenario, snapshot.acrylic,
           snapshot.diagnostics, snapshot.status?.build, snapshot.status?.session, snapshot.status?.features?.config_error,
-          config.tribe_mode, config.restore_squad, config.pass_through, config.notices]);
+          config.tribe_mode, config.restore_squad, config.pass_through, config.native_ai, config.notices]);
       if (key !== renderedKey) {
         const animate = renderedKey === undefined;
         renderedKey = key;

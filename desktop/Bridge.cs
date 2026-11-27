@@ -62,13 +62,20 @@ namespace StellarBladeCompanions
         const int PollIntervalMs = 500;
         static readonly HashSet<string> LongCommands = new HashSet<string>(StringComparer.Ordinal)
         {
-            "summon", "summon_all", "summon_guest", "recall_all", "dismiss_all"
+            "summon", "summon_all", "summon_guest", "summon_last_codex", "recall_all", "dismiss_all",
+            "clear_codex", "dismiss_guest", "set_guest_combat"
         };
         static readonly Regex SessionId = new Regex(@"\A[0-9a-fA-F]{16}\z");
         static readonly Regex ResultCode = new Regex(@"\A[a-z][a-z0-9_]{0,63}\z");
         static readonly HashSet<string> NoArguments = new HashSet<string>(StringComparer.Ordinal)
         {
-            "summon_all", "dismiss_all", "dismiss_guest", "recall_all", "reload_config", "ping", "status_now"
+            "summon_all", "dismiss_all", "recall_all",
+            "clear_codex", "summon_last_codex", "cycle_stance", "toggle_pass_through",
+            "reload_config", "ping", "status_now"
+        };
+        static readonly HashSet<string> GuestSlots = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "guest", "guest_2", "guest_3", "guest_4", "guest_5", "guest_6"
         };
 
         readonly string root;
@@ -329,8 +336,29 @@ namespace StellarBladeCompanions
                 arguments = new Dictionary<string, object>();
             }
             if (NoArguments.Contains(cmd)) return arguments.Count == 0;
-            if (cmd == "summon_guest") return arguments.Count == 1 && guestRows.Contains(Value(arguments, "row") as string);
-            if (cmd == "set_guest_combat") return arguments.Count == 1 && Value(arguments, "fight") is bool;
+            if (cmd == "summon_guest")
+            {
+                if (!guestRows.Contains(Value(arguments, "row") as string)) return false;
+                if (arguments.Count == 1) return true;
+                var role = Value(arguments, "role") as string;
+                return arguments.Count == 2 && (role == "ally" || role == "enemy" || role == "wild");
+            }
+            if (cmd == "dismiss_guest")
+            {
+                if (arguments.Count == 0) return true;
+                if (arguments.Count != 1) return false;
+                var slotId = Value(arguments, "id") as string;
+                var guestRow = Value(arguments, "row") as string;
+                return (slotId != null && GuestSlots.Contains(slotId))
+                    || (guestRow != null && guestRows.Contains(guestRow));
+            }
+            if (cmd == "set_guest_combat")
+            {
+                if (!(Value(arguments, "fight") is bool)) return false;
+                if (arguments.Count == 1) return true;
+                var slotId = Value(arguments, "id") as string;
+                return arguments.Count == 2 && slotId != null && GuestSlots.Contains(slotId);
+            }
             if (cmd == "hold" && arguments.Count == 0) return true;
             var id = Value(arguments, "id") as string;
             if (!RuntimeConfig.IsCompanion(id)) return false;

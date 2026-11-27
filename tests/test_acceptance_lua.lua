@@ -17,7 +17,7 @@ end
 local time, targets = 0, {}
 local origin = vector(0)
 local eve = {
-    IsValid = valid, position = origin,
+    IsValid = valid, GetAddress = function() return "eve" end, position = origin,
     K2_GetActorLocation = function(self) return self.position end,
     GetVelocity = function() return vector(0) end,
     SetMoveToTargetLocation = function(_, target)
@@ -33,6 +33,7 @@ for _, id in ipairs(Roster.order) do
         IsValid = valid, K2_GetActorLocation = function(self) return self.position end,
         GetWorld = function() return nativeWorld end,
         Tags = {{ToString = function() return "StellarCompanions:" .. id end}},
+        GetAddress = function() return id end,
         GetVelocity = function(self) return self.velocity end,
         position = vector(0, 220), velocity = vector(0),
     }
@@ -124,3 +125,69 @@ env.args = {action = "dismissed", token = "acceptance", world = "world", id = "t
 run()
 assert(result.passed and result.instanceGone and result.speedRestored)
 assert(result.speedReadback == "before_pool_return" and result.runSpeed == 500)
+
+-- Exercise the actual combat payload, including its marked fixture and receiver hook.
+local function combatCase(scenario)
+    local entry, dummy = entries.raven
+    local unit = entry.actor
+    entry.installed, entry.skills = "assist", {"verified-move"}
+    eve.position, unit.position = vector(0), vector(400)
+    unit.skill, unit.bHidden = false, false
+    unit.IsRunningSkill = function(self) return self.skill end
+    unit.GetLastMoveType = function() return 5 end  -- remains set even while idle
+    state.fixtures = {}
+    env.args = {action = "combat", token = state.token, world = "world", id = "raven"}
+    env._G.StaticFindObject = function()
+        return {IsValid = valid, FindRow = function() return {ID = 40010} end}
+    end
+    local hit, task, watch
+    env.RegisterHook = function(_, fn) hit = fn; return 1, 2 end
+    env.sc.loop = {trackHook = function() return {} end, dropHook = function() return true end}
+    env.kit = {full = function() return "fixture" end}
+    env.after = function(_, fn) task = fn end
+    env.sc.companions.native = {
+        watchSpawn = function(_, _, where) watch = {point = where}; return watch end,
+        request = function(_, def, _, where)
+            assert(def.characterId == 40010 and where ~= nil)
+            dummy = {
+                Tags = {}, IsValid = function(self) return not self.gone end,
+                GetWorld = function() return nativeWorld end, GetAddress = function() return "dummy" end,
+                K2_GetActorLocation = function() return where end,
+            }
+            watch[1] = dummy
+            return true
+        end,
+        rememberSpawn = function(_, _, claimed) assert(claimed == dummy) end,
+        finishSpawn = function(_, _, buffer) assert(buffer == watch) end,
+    }
+    result = nil
+    run()
+    assert(task and task() == nil)
+    unit.position = dummy:K2_GetActorLocation()
+    sample(100)
+    if scenario == "hit" then
+        -- The hook can deliver a different Lua wrapper at the same native address.
+        hit({get = function() return {IsValid = valid, GetAddress = eve.GetAddress} end}, {get = function() return 1 end})
+        sample(200)
+        assert(result and not result.passed and result.eveCrowdControl == 1)
+        return
+    end
+    if scenario == "blink" then
+        unit.bHidden, unit.skill = true, true
+        for ms = 200, 2300, 100 do sample(ms) end
+        assert(not result, "a verified, in-world actor may be hidden throughout its native skill")
+        unit.bHidden, unit.skill = false, false
+    end
+    dummy.bHidden = true
+    sample(2400)
+    sample(3100)
+    assert(not result, "a hidden dummy alone cannot prove a kill")
+    dummy.gone = true
+    sample(3200)
+    sample(3800)
+    assert(result and result.dummyRemoved and result.approached)
+    assert(result.passed == (scenario == "blink") and result.attacked == (scenario == "blink"))
+end
+combatCase("stale move")
+combatCase("blink")
+combatCase("hit")

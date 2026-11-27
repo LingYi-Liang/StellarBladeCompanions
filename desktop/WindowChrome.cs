@@ -1,5 +1,6 @@
 // Native frame, window placement, and system backdrop for the WebView2 host.
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -33,6 +34,34 @@ namespace StellarBladeCompanions
 
     static class WindowChrome
     {
+        public static void ActivateExistingInstance()
+        {
+            using (var current = Process.GetCurrentProcess())
+            {
+                foreach (var other in Process.GetProcessesByName(current.ProcessName))
+                using (other)
+                {
+                    try
+                    {
+                        if (other.Id == current.Id || other.SessionId != current.SessionId
+                            || other.MainWindowTitle != "Stellar Companions") continue;
+                        var handle = other.MainWindowHandle;
+                        if (handle == IntPtr.Zero) continue;
+                        if (IsIconic(handle)) ShowWindowAsync(handle, 9); // SW_RESTORE
+                        SetForegroundWindow(handle);
+                    }
+                    catch (InvalidOperationException) { } // The prior instance can exit during an update.
+                }
+            }
+        }
+
+        [DllImport("user32.dll")]
+        static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+        [DllImport("user32.dll")]
+        static extern bool SetForegroundWindow(IntPtr hwnd);
+
         const int SystemBackdropType = 38;
         const int TransientWindow = 3;
         const int NoBackdrop = 1;

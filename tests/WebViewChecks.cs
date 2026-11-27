@@ -60,6 +60,8 @@ static class WebViewChecks
     static async Task Exercise(Window form, WebView2 web, Timer heartbeat)
     {
         await Yes(web, "document.querySelector('.link[data-connected=true]')");
+        form.HandlePageFailure(Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.GpuProcessExited);
+        form.HandlePageFailure(Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.UtilityProcessExited);
         Console.WriteLine("window bounds: " + form.Bounds);
         Console.WriteLine(await web.ExecuteScriptAsync("JSON.stringify({acrylic:document.documentElement.dataset.acrylic,nativeDrag:document.documentElement.dataset.nativeDrag,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio})"));
         var opened = form.Bounds;
@@ -76,6 +78,11 @@ static class WebViewChecks
         Check(Disk.Read(Runtime("config.json"), 16384).Contains("\"follow\":\"far\""), "config persisted before reload");
         Ack(reload);
         await Yes(web, "document.querySelector('#notice')?.textContent.includes('设置已同步。')");
+        var previous = web;
+        await form.RecreateBrowser();
+        web = (WebView2)form.Controls[0];
+        Check(previous.IsDisposed && previous != web, "recovery replaced the failed control");
+        await Yes(web, "document.querySelector('.link[data-connected=true]')");
         heartbeat.Stop();
         Pulse(-8);
         await Yes(web, "document.querySelector('.link[data-connected=false]')");

@@ -2,10 +2,14 @@
 (() => {
   const ids = ["raven", "tachy", "scarlet"];
   const forms = {raven: "human", tachy: "human", scarlet: "boss"};
-  const keyboard = {raven: "F6", tachy: "F7", scarlet: "F8", recall_all: "F9"};
+  const optionalKeys = {
+    summon_all: "None", dismiss_all: "None", cycle_stance: "None",
+    toggle_pass_through: "None", summon_last_codex: "None", clear_codex: "None",
+  };
+  const keyboard = {raven: "F6", tachy: "F7", scarlet: "F8", recall_all: "F9", ...optionalKeys};
   const gamepad = {
     modifier: "Gamepad_LeftShoulder", raven: "Gamepad_DPad_Left", tachy: "Gamepad_DPad_Up",
-    scarlet: "Gamepad_DPad_Right", recall_all: "Gamepad_DPad_Down",
+    scarlet: "Gamepad_DPad_Right", recall_all: "Gamepad_DPad_Down", ...optionalKeys,
   };
   const holdKeys = {
     keyboard: ["F10", "F11", "F12", "F5", "F4", "F3"],
@@ -15,9 +19,12 @@
 
   function bindings(defaultKeys, inputKeys, device) {
     const keys = {...defaultKeys, ...inputKeys};
+    for (const [action, value] of Object.entries(keys)) {
+      if (action !== "modifier" && typeof value === "string" && value.toLowerCase() === "none") keys[action] = "None";
+    }
     // An older config may already use the new default for another action.
     if (keys.hold_all === undefined) {
-      const used = new Set(Object.values(keys).map(key => String(key).toLowerCase()));
+      const used = new Set(Object.values(keys).map(key => String(key).toLowerCase()).filter(key => key !== "none"));
       keys.hold_all = holdKeys[device].find(key => !used.has(key.toLowerCase()));
     }
     return keys;
@@ -41,8 +48,9 @@
 
   function defaults(input = {}) {
     return {
-      default_stance: "retaliate", sprint: true, restore_squad: false, pass_through: true,
+      default_stance: "retaliate", sprint: true, restore_squad: false, pass_through: true, native_ai: true,
       ...input,
+      native_ai: typeof input.native_ai === "boolean" ? input.native_ai : true,
       notices: typeof input.notices === "boolean" ? input.notices : true,
       tribe_mode: input.tribe_mode === "drone" ? "drone" : "npc",
       keys: {
