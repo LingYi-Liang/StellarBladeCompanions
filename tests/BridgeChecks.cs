@@ -114,6 +114,9 @@ namespace StellarBladeCompanions
         {
             var defaults = RuntimeConfig.Read(root);
             Require((string)At(defaults, "companions", "scarlet")["form"] == "boss", "Missing file defaults.");
+            Require(Equals(At(defaults, "companions", "scarlet")["hide_hat"], false)
+                && !At(defaults, "companions", "raven").ContainsKey("hide_hat")
+                && !At(defaults, "companions", "tachy").ContainsKey("hide_hat"), "Scarlet-only hide_hat default.");
             Require(Equals(defaults["restore_squad"], false) && Equals(defaults["pass_through"], true),
                 "Squad preference defaults.");
             Require(Equals(defaults["notices"], true) && Equals(At(defaults, "keys", "keyboard")["hold_all"], "F10")
@@ -204,6 +207,13 @@ namespace StellarBladeCompanions
             At(draft, "keys", "gamepad")["modifier"] = "Gamepad_RightShoulder";
             Require(!RuntimeConfig.TryValidate(Object("companions", Object("tachy", Object("form", "beast"))),
                 out normalized, out reason) && reason == "companions.tachy.form", "Invalid form was accepted.");
+            Require(RuntimeConfig.TryValidate(Object("companions", Object("scarlet", Object("hide_hat", true))),
+                out normalized, out reason) && Equals(At(normalized, "companions", "scarlet")["hide_hat"], true),
+                "Valid scarlet hide_hat was rejected.");
+            foreach (var badHat in new object[] { "true", 1, null })
+                Require(!RuntimeConfig.TryValidate(Object("companions", Object("scarlet", Object("hide_hat", badHat))),
+                    out normalized, out reason) && reason == "companions.scarlet.hide_hat",
+                    "Non-boolean scarlet hide_hat was accepted.");
             Require(!RuntimeConfig.TryValidate(Object("restore_squad", "true"), out normalized, out reason), "Boolean coercion.");
             Require(RuntimeConfig.TryValidate(Object("pass_through", true), out normalized, out reason)
                 && Equals(normalized["pass_through"], true), "True pass_through was rejected.");
@@ -337,6 +347,21 @@ namespace StellarBladeCompanions
                 foreach (var args in new[] { Object("id", "all"), Object("id", 1), Object("toggle", true), Object("id", "raven", "extra", true) })
                     Require((await bridge.SendAsync("hold", args)).code == "invalid_request" && !File.Exists(inbox),
                         "Invalid hold arguments were sent.");
+
+                foreach (var args in new[] { Object(), Object("id", "scarlet") })
+                {
+                    var refresh = bridge.SendAsync("refresh_appearance", args);
+                    var refreshReq = await Claim(root);
+                    Require(Equals(refreshReq["cmd"], "refresh_appearance")
+                        && Json.Serialize(refreshReq["args"]) == Json.Serialize(args),
+                        "refresh_appearance arguments were altered.");
+                    Save(root, "ack.json", Ack(refreshReq));
+                    Require((await refresh).ok, "Valid refresh_appearance did not complete.");
+                }
+                foreach (var badRefresh in new[] { Object("id", "unknown"), Object("id", 1), Object("extra", true) })
+                    Require((await bridge.SendAsync("refresh_appearance", badRefresh)).code == "invalid_request"
+                        && !File.Exists(inbox), "Invalid refresh_appearance arguments were sent.");
+                Require(RuntimeBridge.AckTimeout("refresh_appearance") >= 15000, "refresh_appearance needs long timeout.");
 
                 foreach (var args in new[] { Object(), Object("row", "N_TachyNPC"), Object("row", "n_kaya"),
                     Object("row", 30180), Object("row", "N_Kaya", "id", 30180), Object("row", "N_Kaya", "role", "boss") })

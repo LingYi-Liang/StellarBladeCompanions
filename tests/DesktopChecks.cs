@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,16 +18,28 @@ static class DesktopChecks
     {
         BackdropAndPlacement();
         Installation();
+        VersioningAndSwap();
         string digest = new string('a', 64);
-        string latest = "{\"tag_name\":\"v2.2.1\",\"assets\":[{\"name\":\"StellarCompanions-2.2.1-mod.zip\"," +
-            "\"browser_download_url\":\"https://github.com/example/mod.zip\",\"digest\":\"sha256:" + digest + "\"}]}";
+        string appDigest = new string('b', 64);
+        string latest = "{\"tag_name\":\"v2.2.1\",\"assets\":[" +
+            "{\"name\":\"StellarCompanions-2.2.1-win64.zip\",\"browser_download_url\":\"https://github.com/example/win64.zip\",\"digest\":\"sha256:" + appDigest + "\",\"size\":1800000}," +
+            "{\"name\":\"StellarCompanions-2.2.1-mod.zip\",\"browser_download_url\":\"https://github.com/example/mod.zip\",\"digest\":\"sha256:" + digest + "\",\"size\":90000}]}";
         var offer = UpdateClient.ParseOffer(latest, true);
-        Check(offer.version == "2.2.1" && offer.sha256 == digest, "select and verify official mod asset");
+        Check(offer.version == "2.2.1" && offer.sha256 == digest && offer.packageKind == "mod", "select and verify official mod asset");
+        var appOffer = UpdateClient.ParseOffer(latest, true, true);
+        Check(appOffer.version == "2.2.1" && appOffer.sha256 == appDigest && appOffer.packageKind == "app" && appOffer.urls.Count == 3,
+            "select full win64 bundle with mirror URLs when preferFullApp is true");
+        string customManifest = "{\"version\":\"2.3.3\",\"date\":\"2026-11-28T04:40:00+08:00\",\"size\":1820000," +
+            "\"sha256\":\"" + appDigest + "\",\"downloads\":[{\"name\":\"cn1\",\"url\":\"https://ghfast.top/https://github.com/example/StellarCompanions-2.3.3-win64.zip\"}," +
+            "{\"name\":\"github\",\"url\":\"https://github.com/example/StellarCompanions-2.3.3-win64.zip\"}],\"notes\":{\"zh\":[\"标题\",\"新增内容\",\"条目\"]}}";
+        var parsedManifest = UpdateClient.ParseOffer(customManifest, false, true);
+        Check(parsedManifest.version == "2.3.3" && parsedManifest.packageKind == "app" && parsedManifest.urls.Count == 2 && parsedManifest.notes != null,
+            "parse structured latest.json manifest with downloads and notes");
         bool rejected = false;
         try { UpdateClient.ParseOffer(latest.Replace(digest, "bad"), true); }
         catch (InvalidDataException) { rejected = true; }
         Check(rejected, "invalid release digest is rejected");
-        Console.WriteLine("Desktop checks passed (window fallback, placement, installer lifecycle, locked folders, backup recovery).");
+        Console.WriteLine("Desktop checks passed (window fallback, placement, beta versioning, app swap, installer lifecycle, locked folders, backup recovery).");
     }
 
     static void BackdropAndPlacement()
@@ -137,12 +150,85 @@ static class DesktopChecks
             Check(game.ModInstalled && Directory.Exists(Path.Combine(work, "previous"))
                 && !Directory.Exists(Path.Combine(work, "retired")) && File.ReadAllText(config).Contains("true"),
                 "a set-aside backup is restored with its settings");
+
+            // Explicit downgrade installation (for multi-version rollback) replaces 2.0.1 with 2.0.0 while preserving settings.
+            Installer.InstallBundled(game, first, "2.0.0", true);
+            Check(PackageStamp.ReadInstalled(game.ModRoot) == "2.0.0" && File.ReadAllText(config).Contains("true"),
+                "explicit version rollback installs older bundle while keeping settings");
         }
         finally
         {
             string prefix = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (sandbox.StartsWith(prefix + "sc-desktop-", StringComparison.OrdinalIgnoreCase))
                 Directory.Delete(sandbox, true);
+        }
+    }
+
+    static void FullBundle(string folder, string version)
+    {
+        Directory.CreateDirectory(Path.Combine(folder, "ui"));
+        File.WriteAllText(Path.Combine(folder, "StellarBladeCompanions.exe"), "stub-" + version);
+        File.WriteAllText(Path.Combine(folder, "ui", "index.html"), "<html>" + version + "</html>");
+        File.WriteAllText(Path.Combine(folder, "version.json"),
+            "{\"product\":\"StellarCompanions\",\"version\":\"" + version + "\"}");
+        Bundle(Path.Combine(folder, "mod", "StellarCompanions"), version);
+    }
+
+    static void VersioningAndSwap()
+    {
+        Check(!PackageStamp.IsBeta("2.3.3") && PackageStamp.IsBeta("2.3.3-beta-1"), "beta detection");
+        Check(PackageStamp.NormalizeVersion("2.3.3-beta-2") == "2.3.3-beta-2", "beta normalization");
+        Check(PackageStamp.CompareVersions("2.3.2", "2.3.3-beta-1") < 0, "2.3.2 < 2.3.3-beta-1");
+        Check(PackageStamp.CompareVersions("2.3.3-beta-1", "2.3.3-beta-2") < 0, "beta-1 < beta-2");
+        Check(PackageStamp.CompareVersions("2.3.3-beta-2", "2.3.3") < 0, "beta-2 < 2.3.3 stable");
+        Check(PackageStamp.CompareVersions("2.3.3", "2.3.3") == 0, "equal versions");
+
+        var sandbox = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "sc-swap-" + Guid.NewGuid().ToString("N")));
+        Directory.CreateDirectory(sandbox);
+        try
+        {
+            var releases = Path.Combine(sandbox, "releases");
+            var app232 = Path.Combine(releases, "StellarCompanions-2.3.2");
+            var app233 = Path.Combine(releases, "StellarCompanions-2.3.3");
+            var dataDir = Path.Combine(sandbox, "data");
+            FullBundle(app232, "2.3.2");
+            FullBundle(app233, "2.3.3");
+
+            var locals = VersionArchive.ListLocalVersions(app233, dataDir);
+            Check(locals.Length == 2 && locals[0] == "2.3.3" && locals[1] == "2.3.2", "discover sibling bundles sorted newest-first");
+
+            var standalone = Path.Combine(sandbox, "standalone-install");
+            FullBundle(standalone, "2.3.2");
+            VersionArchive.ArchiveCurrent(standalone, dataDir);
+            Check(VersionArchive.FindLocal(standalone, dataDir, "2.3.2") != null, "archive standalone install before swap");
+
+            byte[] zipBytes;
+            using (var ms = new MemoryStream())
+            {
+                using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true))
+                {
+                    foreach (var file in Directory.GetFiles(app233, "*", SearchOption.AllDirectories))
+                    {
+                        var rel = "StellarCompanions-2.3.3/" + file.Substring(app233.Length + 1).Replace('\\', '/');
+                        var entry = zip.CreateEntry(rel);
+                        using (var output = entry.Open())
+                        using (var input = File.OpenRead(file))
+                            input.CopyTo(output);
+                    }
+                }
+                zipBytes = ms.ToArray();
+            }
+
+            var unpacked = VersionArchive.UnpackFullArchive(zipBytes, Path.Combine(sandbox, "stage"), "2.3.3");
+            AppSwap.Apply(unpacked, standalone);
+            Check(VersionArchive.ReadBundleVersion(standalone) == "2.3.3", "AppSwap updated standalone install to 2.3.3");
+            Check(Directory.GetDirectories(standalone, ".sc-app-swap-*").Length == 1, "AppSwap left completed backup before restart");
+            AppSwap.Cleanup(standalone);
+            Check(Directory.GetDirectories(standalone, ".sc-app-swap-*").Length == 0, "AppSwap.Cleanup removed completed backup");
+        }
+        finally
+        {
+            if (Directory.Exists(sandbox)) Directory.Delete(sandbox, true);
         }
     }
 }

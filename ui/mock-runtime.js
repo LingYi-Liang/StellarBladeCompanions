@@ -17,7 +17,7 @@
   const commandNames = ["summon", "dismiss", "recall", "summon_all", "dismiss_all",
     "recall_all", "hold", "summon_guest", "dismiss_guest", "set_guest_combat",
     "clear_codex", "summon_last_codex", "cycle_stance", "toggle_pass_through",
-    "reload_config", "set_stance", "status_now", "ping"];
+    "refresh_appearance", "reload_config", "set_stance", "status_now", "ping"];
   const bus = new EventTarget();
   const active = new Map();
   const mockGuestSlots = ["guest", "guest_2", "guest_3", "guest_4", "guest_5", "guest_6"];
@@ -26,7 +26,8 @@
   const path = "C:\\Games\\StellarBlade";
   const settings = {
     gamePath: path, gameFound: true, ue4ss: true, installed: true, installedVersion: "2.0.0",
-    packageVersion: "2.0.0", rollbackAvailable: false, updateConfigured: true,
+    packageVersion: "2.0.0", isBeta: false, localVersions: ["2.3.3", "2.3.2", "2.3.3-beta-1"],
+    rollbackAvailable: false, updateConfigured: true,
     gameRunning: true, language: "zh"
   };
   let config;
@@ -167,6 +168,17 @@
       mockGuests = [];
       return [true, "ok", {cleared}];
     }
+    if (cmd === "refresh_appearance") {
+      if (args.id !== undefined) {
+        if (!order.includes(args.id)) return [false, "invalid_id"];
+        if (!active.has(args.id)) return [false, "not_active"];
+        return [true, "ok", {id: args.id, refreshed: 1}];
+      }
+      const total = active.size + mockGuests.length;
+      if (!total) return [false, "not_active"];
+      const results = [...active.keys()].map(id => ({id, ok: true, code: "ok"}));
+      return [true, "ok", {refreshed: total, results}];
+    }
     if (cmd === "hold") {
       if (args.id !== undefined && !order.includes(args.id)) return [false, "invalid_id"];
       const units = args.id === undefined ? [...active.values()] : [active.get(args.id)].filter(Boolean);
@@ -270,6 +282,42 @@
         if (typeof msg.path !== "string" || !msg.path.trim()) return [false, "invalid_game_path"];
         settings.gamePath = msg.path.trim();
         return [true, "ok"];
+      case "checkUpdate": {
+        const latestEntry = window.SCChangelog?.[0] ?? { version: "2.3.3", date: "2026-11-28T04:40:00+08:00", notes: {} };
+        const upToDate = settings.packageVersion === latestEntry.version && settings.installedVersion === latestEntry.version;
+        return [true, "ok", {
+          currentVersion: settings.packageVersion,
+          installedVersion: settings.installedVersion,
+          isBeta: Boolean(settings.isBeta),
+          latest: upToDate,
+          newerThanApp: settings.packageVersion !== latestEntry.version,
+          offer: {
+            version: latestEntry.version,
+            date: latestEntry.date,
+            size: 1820000,
+            packageKind: "app",
+            notes: latestEntry.notes
+          },
+          localVersions: settings.localVersions
+        }];
+      }
+      case "applyVersion": {
+        if (settings.gameRunning) return [false, "game_running"];
+        if (!settings.gameFound) return [false, "game_missing"];
+        if (!settings.ue4ss) return [false, "ue4ss_missing"];
+        if (typeof msg.version !== "string" || !/^\d+\.\d+\.\d+(?:-beta-[1-9]\d*)?$/.test(msg.version)) {
+          return [false, "invalid_request"];
+        }
+        previousVersion = settings.installedVersion;
+        settings.packageVersion = msg.version;
+        settings.installedVersion = msg.version;
+        settings.isBeta = msg.version.includes("-beta-");
+        settings.installed = true;
+        if (!settings.localVersions.includes(msg.version)) settings.localVersions.unshift(msg.version);
+        settings.rollbackAvailable = Boolean(previousVersion);
+        settings.rollbackVersion = previousVersion || null;
+        return [true, "updated", { version: msg.version, restarted: false }];
+      }
       case "install":
       case "uninstall":
       case "update":

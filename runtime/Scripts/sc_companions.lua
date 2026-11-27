@@ -61,7 +61,7 @@ for index, id in ipairs(Roster.order) do FOLLOW_SLOTS[id] = index - 1 end
 local TRIBE = SpawnTribe.tribes
 Companions.commands = {"summon", "dismiss", "recall", "set_stance", "hold",
     "summon_all", "dismiss_all", "recall_all", "summon_guest", "dismiss_guest", "set_guest_combat",
-    "clear_codex", "summon_last_codex", "cycle_stance", "toggle_pass_through",
+    "clear_codex", "summon_last_codex", "cycle_stance", "toggle_pass_through", "refresh_appearance",
     "reload_config", "prepare_unload", "ping", "status_now"}
 
 local MESSAGES = {
@@ -217,6 +217,7 @@ function Companions:handoff()
                 holding = entry.holding,
                 tribeMode = entry.tribeMode, settings = entry.settings, expectedActorType = entry.expectedActorType}
             Actor.stopMove(entry.actor)
+            self:restoreAppearance(entry)
             self:releasePassThrough(entry)
             Actor.forgetController(entry.actor)
         elseif entry.state == "down" then
@@ -252,10 +253,14 @@ function Companions:configure(config)
         local stanceChanged = old.stance ~= settings.stance or old.stanceExplicit ~= settings.stanceExplicit
         if stanceChanged and self.stances[id] then self.stances[id], self.dirty = nil, true end
         if entry then
+            local hatChanged = id == "scarlet" and (old.hide_hat == true) ~= (settings.hide_hat == true)
             entry.settings = settings
             if stanceChanged then entry.requested = settings.stance end
             if stanceChanged or nativeChanged then
                 entry.treeRetryAt, entry.nativeCooldownUntil = nil, nil
+            end
+            if hatChanged and owns(entry.actor, entry.uid, self.worldKey) then
+                self:syncAppearance(entry)
             end
         end
     end
@@ -647,7 +652,22 @@ function Companions:releasePassThrough(entry)
     end
 end
 
+function Companions:syncAppearance(entry)
+    if not entry or not entry.def or entry.def.id ~= "scarlet" or not Actor.valid(entry.actor) then return end
+    entry.hatState = entry.hatState or {}
+    Actor.setScarletHatHidden(entry.actor, entry.settings and entry.settings.hide_hat == true, self.env, entry.hatState)
+end
+
+function Companions:restoreAppearance(entry)
+    if not entry or not entry.hatState then return end
+    if entry.hatState.hidden and Actor.valid(entry.actor) then
+        Actor.setScarletHatHidden(entry.actor, false, self.env, entry.hatState)
+    end
+    entry.hatState = nil
+end
+
 function Companions:disownPooled(entry)
+    entry.hatState = nil
     entry.peerIgnored = nil
     entry.passEve, entry.passEveKey, entry.passState, entry.nextPassRefresh = nil, nil, nil, nil
     Actor.forgetController(entry.actor)
@@ -700,6 +720,7 @@ function Companions:retire(entry, object, worldKey, reason)
     if not owns(object, entry.uid, worldKey, entry.spawnProof) then return false end
     Actor.stopMove(object)
     Actor.stop(object, reason)
+    self:restoreAppearance(entry)
     self:releasePassThrough(entry)
     local restored = self:restoreSpeed(entry)
     Actor.forgetController(object)
@@ -1035,6 +1056,7 @@ function Companions:pollSpawn(spawn, ctx, state, now, interrupted)
                 entry.spawnProof = nil
                 self.native:rememberSpawn(spawn.candidates, object)
                 timed(self, times, "run_speed", self.captureSpeed, self, entry)
+                self:syncAppearance(entry)
                 if guest then
                     entry.guestTree, entry.combatReason = timed(self, times, "guest_tree",
                         self.resolveGuestTree, self, def, object)
@@ -1064,7 +1086,8 @@ function Companions:pollSpawn(spawn, ctx, state, now, interrupted)
             if self.forms[def.id] ~= spawn.savedForm then
                 self.forms[def.id], self.dirty = spawn.savedForm, true
             end
-            self:transition(entry, "following")
+            if spawn.restoreHold then entry.holding = true end
+            self:transition(entry, entry.holding and "holding" or "following")
             local passive = #entry.skills == 0 and not entry.nativeTree
             return true, passive and not entry.auditPending and "passive_only" or "ok", {uid = entry.uid, form = def.form, auditPending = entry.auditPending,
                 tribeMode = entry.tribeMode, expectedActorType = entry.expectedActorType,
@@ -1244,6 +1267,7 @@ function Companions:act(cmd, id, args, ctx, now)
             end
         end
         if entry and Actor.valid(entry.actor) then
+            self:restoreAppearance(entry)
             self:releasePassThrough(entry)
             Actor.stopMove(entry.actor)
             entry.follow:resetMotion()
@@ -1457,6 +1481,32 @@ function Companions:command(name, args)
     elseif name == "clear_codex" or name == "cycle_stance" or name == "toggle_pass_through" then
         for _ in pairs(args) do return reject("invalid_args") end
         ids = {"all"}
+    elseif name == "refresh_appearance" then
+        for key in pairs(args) do
+            if key ~= "id" then return reject("invalid_args") end
+        end
+        if args.id ~= nil and (type(args.id) ~= "string" or not Roster.select(args.id)) then
+            return reject("invalid_id")
+        end
+        if self.state ~= "playable" or not self.worldKey or not self.contextReady then return reject("not_playable") end
+        if self.job or self.interruptedSpawn then return reject("busy") end
+        local targets = args.id and {args.id} or ALL_SLOTS
+        local snapshots = {}
+        ids = {}
+        for _, slot in ipairs(targets) do
+            local entry = self.entries[slot]
+            if entry and owns(entry.actor, entry.uid, self.worldKey) then
+                ids[#ids + 1] = slot
+                snapshots[slot] = {
+                    form = entry.def.form,
+                    holding = entry.holding,
+                    guestRow = isGuestSlot(slot) and entry.def.characterRow or nil,
+                    restoreFight = isGuestSlot(slot) and entry.requested or nil,
+                }
+            end
+        end
+        if #ids == 0 then return reject("not_active") end
+        jobArgs = {id = args.id, snapshots = snapshots}
     elseif guestCommand then
         if name == "summon_guest" then
             for key in pairs(args) do
@@ -1542,6 +1592,21 @@ function Companions:command(name, args)
         -- Normally the receipt follows the saved squad. A failing save keeps retrying in
         -- the background and must not hold the receipt, which would stall later commands.
         if self.dirty and self.clock() < job.doneAt + PERSIST_WAIT_SECONDS then return nil end
+        if name == "refresh_appearance" then
+            local okCount = 0
+            for _, item in ipairs(job.results) do
+                if item.ok then okCount = okCount + 1 end
+            end
+            if args.id ~= nil then
+                local result = job.results[1]
+                local payload = {refreshed = okCount}
+                if type(result.data) == "table" then
+                    for k, v in pairs(result.data) do payload[k] = v end
+                end
+                return reply(result.ok, result.code, payload)
+            end
+            return reply(job.failure == nil, job.failure or "ok", {results = job.results, refreshed = okCount})
+        end
         if not BATCH[name] then
             local result = job.results[1]
             if job.failure then
@@ -1578,7 +1643,7 @@ function Companions:recordJob(now, ok, code, data)
     end
     if not ok then
         job.failure = job.failure or code
-        if job.cmd == "summon" and code ~= "already_active" then
+        if (job.cmd == "summon" or job.cmd == "refresh_appearance") and code ~= "already_active" then
             local entry = self.entries[id]
             local retry = code == "not_grounded" or code == "no_ground" or code == "not_playable" or code == "busy"
             if self.active[id] then
@@ -1599,7 +1664,8 @@ function Companions:recordJob(now, ok, code, data)
         end
     end
     job.placementSince = nil
-    local stepDelay = (guestSlot and job.cmd ~= "summon") and 0.05 or 0.3
+    job.dismissedCurrent = nil
+    local stepDelay = (guestSlot and job.cmd ~= "summon" and job.cmd ~= "refresh_appearance") and 0.05 or 0.3
     job.index, job.nextAt = job.index + 1, now + stepDelay
     if job.index > #job.ids then
         if not guestSlot and EVENT_COMMAND[job.cmd] and not job.noticed then self:recordEvent("all", job.cmd, "not_active") end
@@ -1649,6 +1715,38 @@ function Companions:advanceJob(ctx, state, now)
     if job.cmd == "clear_codex" then
         job.noticed = true
         self:recordJob(now, self:clearCodex(ctx, now))
+        return
+    end
+    if job.cmd == "refresh_appearance" then
+        local snap = job.args.snapshots and job.args.snapshots[id] or {}
+        if self.tribe:hasPending() then
+            self:recordJob(now, false, "tribe_failed")
+            return
+        end
+        if not job.dismissedCurrent then
+            if self.entries[id] then
+                local ok, code, data = self:act("dismiss", id, {}, ctx, now)
+                if not ok and code ~= "not_active" then
+                    self:recordJob(now, ok, code, data)
+                    return
+                end
+            end
+            job.dismissedCurrent = true
+        end
+        local spawn, code, data = self:beginSpawn(id, ctx, snap.form, true, snap.guestRow, snap.guestRow and "ally" or nil)
+        if spawn then
+            if snap.restoreFight ~= nil then spawn.restoreFight = snap.restoreFight end
+            if snap.holding then spawn.restoreHold = true end
+        end
+        self.spawn = spawn
+        if not spawn and code == "pending" then
+            job.placementSince = job.placementSince or now
+            if now - job.placementSince >= 1.5 then
+                self:recordJob(now, false, "no_ground")
+            end
+        elseif not spawn then
+            self:recordJob(now, false, code, data)
+        end
         return
     end
     if job.cmd == "summon" then
@@ -1712,6 +1810,7 @@ function Companions:changeWorld(key)
             if isGuestSlot(id) and entry.actor then
                 self:retire(entry, entry.actor, self.worldKey, "SC world changed")
             else
+                self:restoreAppearance(entry)
                 self:releasePassThrough(entry)
                 Actor.forgetController(entry.actor)
             end
@@ -1814,6 +1913,7 @@ function Companions:recoverEntry(id, prior, ctx, state, eve, now)
         return
     end
     self:captureSpeed(entry)
+    self:syncAppearance(entry)
     if def.boss then
         entry.nativeTree = self:resolveGuestTree(def, best)
     end
@@ -1835,6 +1935,7 @@ function Companions:lose(entry, now, destroy, down)
         self:retire(entry, entry.actor, self.worldKey, "SC lost")
     elseif entry.actor then
         self:restoreSpeed(entry)
+        self:restoreAppearance(entry)
         self:releasePassThrough(entry)
         Actor.stopMove(entry.actor)
         Actor.forgetController(entry.actor)
@@ -1997,6 +2098,7 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
         if entry.returnWarped and now >= (entry.treeRetryAt or -math.huge) then
             local mode = entry.follow:isRegrouping() and "passive" or self:wantedTree(entry, entry.requested, now)
             if self:install(entry, mode) and Actor.visibility(entry.actor, false) then
+                self:syncAppearance(entry)
                 entry.hidden, entry.returnWarped = false, nil
                 self:transition(entry, entry.holding and "holding" or "following")
             else
@@ -2021,6 +2123,7 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
             entry.gameHiddenSince = nil
             local shown = Actor.invoke(entry.actor, "SetActorHiddenInGame", false)
             if not shown or Actor.hidden(entry.actor) then return end
+            self:syncAppearance(entry)
             self.log:write("unhide:" .. slotId, slotId .. " was hidden by the game; shown again",
                 "unhide:" .. slotId .. ":" .. math.floor(now))
         else

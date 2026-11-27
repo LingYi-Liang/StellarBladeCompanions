@@ -21,6 +21,11 @@ assert(Config.parse('{"tribe_mode":"npc"}').tribe_mode == "npc")
 assert(Config.parse('{"tribe_mode":"drone"}').tribe_mode == "drone")
 assert(defaults.companions.tachy.form == "human" and defaults.companions.raven.form == "human")
 assert(defaults.companions.scarlet.form == "boss" and defaults.companions.scarlet.regroup)
+assert(defaults.companions.scarlet.hide_hat == false and defaults.companions.raven.hide_hat == nil
+    and defaults.companions.tachy.hide_hat == nil)
+local hatConfig = Config.parse('{"companions":{"scarlet":{"hide_hat":true}}}')
+assert(hatConfig.config_error == nil and hatConfig.companions.scarlet.hide_hat == true)
+assert(Config.companion(hatConfig, "scarlet").hide_hat == true)
 assert(defaults.keys.keyboard.raven == "F6" and defaults.keys.keyboard.tachy == "F7")
 assert(defaults.keys.keyboard.scarlet == "F8" and defaults.keys.keyboard.recall_all == "F9")
 assert(defaults.keys.gamepad.modifier == "Gamepad_LeftShoulder" and defaults.keys.gamepad.raven == "Gamepad_DPad_Left")
@@ -135,7 +140,9 @@ for _, input in ipairs({
     '{"companions":[]}', '{"companions":{"tachy":null}}',
     '{"companions":{"tachy":{"form":"beast"}}}', '{"companions":{"raven":{"stance":"charge"}}}',
     '{"companions":{"raven":{"follow":260}}}', '{"companions":{"raven":{"sprint":0}}}',
-    '{"companions":{"scarlet":{"regroup":"true"}}}', '{"companions":{"tachy":{"survival":[]}}}',
+    '{"companions":{"scarlet":{"regroup":"true"}}}',
+    '{"companions":{"scarlet":{"hide_hat":"true"}}}', '{"companions":{"scarlet":{"hide_hat":1}}}',
+    '{"companions":{"tachy":{"survival":[]}}}',
     '{"companions":{"tachy":{"survival":{"regen_rate":10.5}}}}',
     '{"companions":{"tachy":{"survival":{"regen_rate":0}}}}',
     '{"companions":{"tachy":{"survival":{"revive_delay":0}}}}',

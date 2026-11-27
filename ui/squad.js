@@ -261,6 +261,17 @@
         const regroup = t("掉队自动归位", "Regroup automatically");
         const regen = t("持续回血", "Continuous healing");
         const revive = t("倒下后自动归队", "Rejoin after defeat");
+        const hideHat = t("摘下斗笠", "Hide bamboo hat");
+        const appearanceCard = unit.id === "scarlet" ? card(t("外观", "Appearance"), "APPEARANCE",
+          row(hideHat, t(
+            "默认关闭以保留外部外观替换模组原貌；开启后隐藏斗笠与毛领并显示完整长发，在场时可即时切换",
+            "Off by default to keep external outfit replacer mods intact; hides her hat and fur trim live while keeping her full hair"
+          ), sw("hide_hat", hideHat), "hide_hat") +
+          row(t("外观模组同步", "Outfit mod sync"), t(
+            "中途切换动态换装模组后重新载入红莲外观",
+            "Reload Scarlet's model in place after switching outfit mods"
+          ), `<button type="button" class="ghost aux-inline-btn" data-refresh-appearance="scarlet">${t("刷新外观", "Refresh")}</button>`),
+          true) : "";
         grid.innerHTML =
           card(form, "FORM", seg("form", form, choices.map(value => [value, tr(formText[value])])) +
             '<p class="desc" data-desc="form"></p>') +
@@ -268,6 +279,7 @@
             ["assist", t("主动助战", "Assist")], ["retaliate", t("跟随反击", "Retaliate")],
             ["passive", t("只跟随", "Follow only")],
           ]) + '<p class="desc" data-desc="stance"></p>') +
+          appearanceCard +
           card(t("跟随", "Follow"), "FOLLOW",
             row(follow, "", seg("follow", follow, [["near", t("近", "Near")], ["mid", t("中", "Mid")], ["far", t("远", "Far")]])) +
             row(sprint, t("落后 9 米以上时冲刺跟上", "Sprints when more than 9 m behind"), sw("sprint", sprint), "sprint") +
@@ -299,6 +311,11 @@
 
       const controls = {...settings, ...settings.survival, ...settings.scaling[scene]};
       for (const button of grid.querySelectorAll("[data-sw]")) button.setAttribute("aria-checked", controls[button.dataset.sw]);
+      const refreshBtn = grid.querySelector("[data-refresh-appearance]");
+      if (refreshBtn) {
+        refreshBtn.disabled = !canCommand(snapshot, "refresh_appearance") || !view.active || view.locked ||
+          !!pending.get(unit.id) || batchPending;
+      }
       for (const input of grid.querySelectorAll("[data-range]")) {
         if (document.activeElement !== input) updateSlider(input, controls[input.dataset.range]);
       }
@@ -373,6 +390,22 @@
       render();
     }
 
+    async function refreshAppearance(id) {
+      const snap = api.snapshot();
+      const unit = units.find(entry => entry.id === id);
+      const awaiting = {waiting: true, field: "appearance", value: true, session: snap.status?.session};
+      pending.set(id, awaiting);
+      render();
+      try {
+        await api.command("refresh_appearance", {id}, {
+          success: () => t(`${name(unit)}外观已刷新`, `${name(unit)} appearance refreshed.`),
+        });
+      } finally {
+        pending.delete(id);
+        render();
+      }
+    }
+
     function choose(id) {
       if (id === selected) return;
       selected = id;
@@ -385,6 +418,7 @@
       if (target?.hasAttribute("data-t")) { void toggle(target.dataset.t); return; }
       if (target?.hasAttribute("data-hold")) { void toggle(target.dataset.hold, true); return; }
       if (target?.hasAttribute("data-all")) { void bulk(target.dataset.all); return; }
+      if (target?.hasAttribute("data-refresh-appearance")) { void refreshAppearance(target.dataset.refreshAppearance); return; }
       const rowId = event.target.closest(".unit")?.dataset.id;
       if (rowId) { choose(rowId); return; }
       if (!target) return;

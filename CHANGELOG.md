@@ -1,5 +1,21 @@
 # 更新记录 / Changelog
 
+## 2.3.3（2026-11-28）
+
+### 中文
+
+- **红莲「摘下斗笠」开关**：红莲同伴卡片新增 **「外观」** 栏与 **「摘下斗笠」** 开关（默认关闭）。开启后直接隐藏斗笠与帽檐毛领并完整保留红莲原本的长发造型，在场状态下切换即可即时生效，解散或回收进对象池前自动还原；默认关闭以 100% 保留外部角色模型或去帽替换模组的原始效果。
+- **外观模组热刷新**：红莲卡片与 **「设置 → 小队偏好」** 新增 **「刷新同伴外观」** 按钮。外部 `.pak` 角色模型与材质替换模组原本就会自动对召唤同伴生效；若在游戏内中途切换了动态换装模组，点击即可让场上同伴与友方助战角色原地重新载入最新外观，并保留当前形态、战斗指令与待命状态。
+- **更新公告与整包多版本回退**：「设置 → 模组更新与公告」新增中英双语更新公告、镜像加速源检测与历史版本列表。无论是升级新版本还是回退至旧版本（如 `2.3.3` ⇄ `2.3.2`），桌面助手与游戏内模组均会同步切换至所选版本号，个人设置与小队状态自动保留；同时支持本机 `x.y.z-beta-N` 内测版构建与累积内测公告预览。
+
+### English
+
+- **Scarlet "Hide Bamboo Hat" Toggle**: Added an **Appearance** card and a **Hide bamboo hat** switch for Scarlet (off by default). Turning it on hides her bamboo hat and fur trim live while keeping her full long hair, and restores cleanly before dismissal. Leaving it off preserves external character or hat-removal replacer mods untouched.
+- **Appearance Mod Refresh**: Added **Refresh companion appearance** in Scarlet's card and **Settings → Squad preferences**. External `.pak` model/texture replacer mods already apply automatically to summoned companions; if you switch dynamic outfit mods mid-session, click Refresh to reload active squad members and friendly Codex allies in place while keeping their form, stance, and hold state.
+- **Release Bulletins & Full-Package Multi-Version Rollback**: Upgraded **Settings → Mod updates & bulletin** with bilingual announcements, mirror-accelerated release feeds, local beta build support (`x.y.z-beta-N`), and one-click version switching/rollback—both the desktop assistant and the in-game mod switch together to the selected version number while keeping your settings.
+
+---
+
 ## 2.3.2（2026-11-28）
 
 ### 中文

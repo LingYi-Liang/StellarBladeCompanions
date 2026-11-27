@@ -1,6 +1,6 @@
 -- UE4SS entry point. Locate the deployment root and wire the game-thread phases.
 local BUILD_FLAVOR = "dev"
-local BUILD_VERSION = "2.3.2"
+local BUILD_VERSION = "2.3.3"
 
 for name in pairs(package.loaded) do
     if type(name) == "string" and name:sub(1, 3) == "sc_" then package.loaded[name] = nil end

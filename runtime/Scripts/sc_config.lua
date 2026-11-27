@@ -20,7 +20,7 @@ local KEY_GROUPS = {"keyboard", "gamepad"}
 local function companionDefaults(config, id)
     local definition = Roster.select(id)
     if not definition then return nil end
-    return {
+    local defaults = {
         form = definition.form,
         stance = config.default_stance or "retaliate",
         stanceExplicit = false,
@@ -30,6 +30,8 @@ local function companionDefaults(config, id)
         survival = {regen = true, regen_rate = 2, revive = true, revive_delay = 20},
         scaling = {daily = {damage = 100, taken = 100}, boss = {damage = 120, taken = 70}},
     }
+    if id == "scarlet" then defaults.hide_hat = false end
+    return defaults
 end
 
 function Config.companion(config, id)
@@ -174,12 +176,14 @@ local BOSS_SPEED = {{"enabled", boolean}, {"speed", nativeSpeed}}
 local function applyCompanion(settings, overrides, id, fromDisk)
     if overrides == nil then return true end
     local path = "companions." .. id
-    local ok, reason = applyOptions(settings, overrides, path, {
+    local rules = {
         {"form", function(value) return Roster.select(id, value) ~= nil end},
         {"stance", function(value) return STANCES[value] end},
         {"follow", function(value) return FOLLOW[value] end},
         {"sprint", boolean}, {"regroup", boolean},
-    })
+    }
+    if id == "scarlet" then rules[#rules + 1] = {"hide_hat", boolean} end
+    local ok, reason = applyOptions(settings, overrides, path, rules)
     if not ok then return nil, reason end
     settings.stanceExplicit = overrides.stance ~= nil
 

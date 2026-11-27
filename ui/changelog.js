@@ -1,0 +1,86 @@
+// Structured bilingual release bulletins and version history (newest first).
+window.SCChangelog = [
+  {
+    version: "2.3.3",
+    date: "2026-11-28T04:40:00+08:00",
+    canSwitch: true,
+    notes: {
+      zh: [
+        "红莲摘帽开关、外观模组热刷新与整包版本回退",
+        "新增内容",
+        "红莲卡片新增「外观」栏与「摘下斗笠」开关（默认关闭）。开启后隐藏红莲的斗笠与帽檐毛领并保留完整长发，在场状态下切换开关即可即时生效，离队或回收时自动还原；默认关闭以完全保留外部角色替换模组的原始效果。",
+        "红莲卡片与「设置 → 小队偏好」新增「刷新同伴外观」按钮。外部角色模型或材质替换模组原本就会自动跟随生效；若在游戏内中途切换了动态换装模组，点一下即可让场上同伴与友方助战角色重新载入最新外观，并保留当前形态、指令与待命状态。",
+        "「设置 → 模组更新与公告」新增完整更新公告与多版本回退记录。可直接查看当前版本与待安装新版本的中英双语公告，并支持一键升级或切回已发布的历史版本（升级或回退后桌面助手与游戏内模组同步切换至对应版本号，个人设置与小队状态自动保留）。",
+        "支持本机内测版本号（如 x.y.z-beta-N）与累积内测公告显示，方便在正式发布前先行验证新功能。",
+        "体验调整",
+        "顶部状态栏新增当前助手版本号与通道标识；在线检查与历史版本下载同时接入镜像加速源与 GitHub 官方源，全部经 SHA-256 校验后自动替换。",
+        "问题修复",
+        "修正此前在线更新仅替换游戏内脚本、未同步升级桌面助手界面与版本号的问题。",
+        "本版已通过全部自动回归、界面交互与安装包校验；红莲摘下斗笠后的游戏内实际画面细节欢迎实机反馈。"
+      ],
+      en: [
+        "Scarlet hat toggle, appearance mod refresh, and full-version rollback",
+        "What's new",
+        "Added an Appearance card and a Hide bamboo hat switch for Scarlet (off by default). Turning it on hides her hat and fur trim while keeping her full long hair, updates live while she is present, and restores cleanly on dismissal. Leaving it off preserves external model-replacer mods untouched.",
+        "Added Refresh companion appearance in Scarlet's card and Settings → Squad preferences. External character replacement mods already apply automatically; if you switch dynamic outfit mods mid-session, click Refresh to reload active companions and friendly Codex allies in place while preserving their form, stance, and hold state.",
+        "Upgraded Settings → Mod updates & bulletin with bilingual release announcements and multi-version rollback. View full release notes before updating and switch forward or roll back to previous releases—both the desktop assistant and the in-game mod switch to the selected version number while keeping your settings.",
+        "Added local beta version support (x.y.z-beta-N) and cumulative beta preview bulletins for pre-release testing.",
+        "Adjustments",
+        "The top bar now shows the active assistant version and release channel, and online updates check both mirror acceleration lines and GitHub Releases with SHA-256 verification.",
+        "Fixes",
+        "Fixed online updates previously replacing only the in-game script files without updating the desktop assistant UI and version number.",
+        "Automated regressions, UI checks, and package verification passed; live in-game visual feedback on Scarlet's hat toggle is welcome."
+      ]
+    }
+  },
+  {
+    version: "2.3.2",
+    date: "2026-11-28T03:00:00+08:00",
+    canSwitch: true,
+    notes: {
+      zh: [
+        "全形态高机动连段、605 单位图鉴与多同伴并存",
+        "新增内容",
+        "渡鸦（人形 / 兽形）、迅驰（人形 / 感染形态）与红莲（需联动 DLC）全部支持完整近战连段、突进招式与「原版高攻 AI」开关。",
+        "图鉴扩展至 605 个单位（人物、怪物、Boss 与无人机变体），支持最多 6 名友方助战同伴并存（可单独切换参战 / 只跟随或解散）及最多 12 名敌方或野生单位同场。",
+        "热键页支持全部 11 项键盘快捷键与手柄组合键录制，任意快捷键均可单独清除。",
+        "体验调整",
+        "优化受击即刻反击与 26–28 米战斗活动边界，超出范围自动收拢归队；优化召唤准备流程，消除召唤瞬间卡顿。",
+        "问题修复",
+        "修复高空跳劈招式被误判跨楼层而中断连段的问题；修复同伴穿透开关与补给营地休息后的自动恢复逻辑。"
+      ],
+      en: [
+        "Full-form Boss movesets, 605-unit Codex, and multi-companion support",
+        "What's new",
+        "Raven (Human / Beast), Tachy (Human / Infected), and Scarlet (NIKKE DLC) support full melee combo chains, gap-closers, and a Vanilla Boss AI toggle.",
+        "Expanded the Codex to 605 units with up to 6 concurrent friendly guests (each with Fight / Follow-only and Dismiss controls) and up to 12 Enemy or Wild spawns.",
+        "Added recording and per-action unbinding across all 11 keyboard shortcuts and controller button combos.",
+        "Adjustments",
+        "Improved hit retaliation and 26–28 m combat leashing, and streamlined summon preparation to eliminate summon hitches.",
+        "Fixes",
+        "Fixed aerial leap attacks being interrupted by floor-height checks, restored reliable walk-through collision between EVE and all allies, and preserved squads across Supply Camp rests."
+      ]
+    }
+  },
+  {
+    version: "2.2.0",
+    date: "2026-11-27T18:00:00+08:00",
+    canSwitch: false,
+    notes: {
+      zh: [
+        "桌面助手安装管理与文件同步优化",
+        "新增内容",
+        "桌面助手支持直接安装、卸载、检查更新与本地备份回退，切换操作自动保留个人设置与上次小队。",
+        "问题修复",
+        "优化状态文件写入频率与菜单态判断，召唤超时自动回收迟到单位。"
+      ],
+      en: [
+        "Desktop mod management and file sync optimizations",
+        "What's new",
+        "Added one-click install, uninstall, update check, and local backup rollback in Settings while preserving user preferences.",
+        "Fixes",
+        "Reduced status file writes, improved menu detection, and cleaned up late-arriving summons after a timeout."
+      ]
+    }
+  }
+];

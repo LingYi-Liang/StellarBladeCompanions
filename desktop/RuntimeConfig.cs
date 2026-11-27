@@ -70,16 +70,16 @@ namespace StellarBladeCompanions
                 },
                 { "companions", new Dictionary<string, object>
                     {
-                        { "raven", Companion("human") }, { "tachy", Companion("human") },
-                        { "scarlet", Companion("boss") },
+                        { "raven", Companion("human", false) }, { "tachy", Companion("human", false) },
+                        { "scarlet", Companion("boss", true) },
                     }
                 },
             };
         }
 
-        static Dictionary<string, object> Companion(string form)
+        static Dictionary<string, object> Companion(string form, bool hasHat)
         {
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "form", form }, { "stance", "retaliate" }, { "follow", "mid" }, { "sprint", true }, { "regroup", true },
                 { "survival", new Dictionary<string, object>
@@ -94,6 +94,8 @@ namespace StellarBladeCompanions
                     }
                 },
             };
+            if (hasHat) result["hide_hat"] = false;
+            return result;
         }
 
         public static Dictionary<string, object> Read(string root)

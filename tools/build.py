@@ -25,7 +25,8 @@ SDK_FILES = (
 )
 UI_FILES = (
     "index.html", "tokens.css", "style.css", "pages.css", "app.js", "config.js",
-    "mock-runtime.js", "pages.js", "squad.js", "combat-data.js", "codex-data.js", "codex.js",
+    "mock-runtime.js", "changelog.js", "preview-notes.js", "pages.js", "squad.js",
+    "combat-data.js", "codex-data.js", "codex.js",
     "assets/stellar-blade.ico",
     "portraits/icon_npc_raven.webp",
     "portraits/icon_npc_tachynpc.webp", "portraits/icon_npc_scarlet.webp",
@@ -166,10 +167,11 @@ def release_version(explicit: str | None) -> str:
 
 def build(args: argparse.Namespace) -> None:
     version = release_version(args.version)
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or any(
-        part != str(int(part)) or int(part) > 2**31 - 1 for part in version.split(".")
+    version_match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:-beta-([1-9][0-9]*))?", version)
+    if not version_match or any(
+        part != str(int(part)) or int(part) > 2**31 - 1 for part in version_match.group(1).split(".")
     ):
-        raise ValueError("Use a numeric x.y.z version")
+        raise ValueError("Use a numeric x.y.z or x.y.z-beta-N version")
     if not args.sdk.is_file():
         raise FileNotFoundError(f"Pass --sdk pointing to a cached WebView2 SDK .nupkg: {args.sdk}")
 

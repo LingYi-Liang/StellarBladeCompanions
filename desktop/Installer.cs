@@ -16,6 +16,7 @@ namespace StellarBladeCompanions
 {
     sealed class PackageStamp
     {
+        static readonly Regex VersionPattern = new Regex(@"\A([0-9]+\.[0-9]+\.[0-9]+)(?:-beta-([1-9][0-9]*))?\z");
         public string version { get; set; }
         public string product { get; set; }
 
@@ -25,7 +26,7 @@ namespace StellarBladeCompanions
             if (!File.Exists(path)) return null;
             var stamp = new JavaScriptSerializer().Deserialize<PackageStamp>(Disk.Read(path, 4096));
             if (stamp == null || stamp.product != Game.ModName) return null;
-            return ParseVersion(stamp.version).ToString();
+            return NormalizeVersion(stamp.version);
         }
 
         // Old local deployments predate the product field. Verify their stamp and script identity.
@@ -52,16 +53,52 @@ namespace StellarBladeCompanions
                 || !entry.Contains("require(\"sc_companions\")")) return null;
             if (build == "dev" && version.EndsWith("-dev", StringComparison.Ordinal))
                 version = version.Substring(0, version.Length - 4);
-            return ParseVersion(version).ToString();
+            return NormalizeVersion(version);
+        }
+
+        public static Version ParseBaseVersion(string value, out int beta)
+        {
+            beta = 0;
+            Version parsed;
+            var match = value == null ? null : VersionPattern.Match(value);
+            if (match == null || !match.Success || !Version.TryParse(match.Groups[1].Value, out parsed))
+                throw new InvalidDataException("The package version must be x.y.z or x.y.z-beta-N.");
+            if (match.Groups[2].Success && !Int32.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out beta))
+                throw new InvalidDataException("The beta revision is invalid.");
+            return parsed;
+        }
+
+        public static string NormalizeVersion(string value)
+        {
+            int beta;
+            var parsed = ParseBaseVersion(value, out beta);
+            return beta > 0 ? parsed.ToString() + "-beta-" + beta.ToString(CultureInfo.InvariantCulture) : parsed.ToString();
+        }
+
+        public static bool IsBeta(string value)
+        {
+            int beta;
+            ParseBaseVersion(value, out beta);
+            return beta > 0;
+        }
+
+        public static int CompareVersions(string left, string right)
+        {
+            int leftBeta, rightBeta;
+            var leftBase = ParseBaseVersion(left, out leftBeta);
+            var rightBase = ParseBaseVersion(right, out rightBeta);
+            int cmp = leftBase.CompareTo(rightBase);
+            if (cmp != 0) return cmp;
+            if (leftBeta == rightBeta) return 0;
+            if (leftBeta == 0) return 1;
+            if (rightBeta == 0) return -1;
+            return leftBeta.CompareTo(rightBeta);
         }
 
         public static Version ParseVersion(string value)
         {
-            Version version;
-            if (value == null || !Regex.IsMatch(value, @"\A[0-9]+\.[0-9]+\.[0-9]+\z") ||
-                !Version.TryParse(value, out version))
-                throw new InvalidDataException("The package version must have three numbers, such as 0.1.0.");
-            return version;
+            int beta;
+            return ParseBaseVersion(value, out beta);
         }
     }
 
@@ -70,11 +107,18 @@ namespace StellarBladeCompanions
         public string version { get; set; }
         public string url { get; set; }
         public string sha256 { get; set; }
+        public string date { get; set; }
+        public long size { get; set; }
+        public string packageKind { get; set; }
+        public List<string> urls { get; set; }
+        public Dictionary<string, object> notes { get; set; }
 
         public void Validate()
         {
-            PackageStamp.ParseVersion(version);
+            version = PackageStamp.NormalizeVersion(version);
             UpdateClient.Https(url);
+            if (urls != null)
+                foreach (var candidate in urls) UpdateClient.Https(candidate);
             if (sha256 == null || !Regex.IsMatch(sha256, @"\A[0-9a-fA-F]{64}\z"))
                 throw new InvalidDataException("The update manifest is missing a valid SHA-256 checksum.");
         }
@@ -82,24 +126,34 @@ namespace StellarBladeCompanions
 
     sealed class UpdateClient : IDisposable
     {
-        const int MaxManifest = 256 * 1024;
-        const int MaxArchive = 16 * 1024 * 1024;
+        const int MaxManifest = 512 * 1024;
+        const int MaxArchive = 64 * 1024 * 1024;
         readonly HttpClient http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         readonly string manifestUrl;
 
         public const string OfficialFeed = "https://api.github.com/repos/LingYi-Liang/StellarBladeCompanions/releases/latest";
+        public const string OfficialReleases = "https://api.github.com/repos/LingYi-Liang/StellarBladeCompanions/releases";
+        static readonly string[] ManifestMirrors = new[]
+        {
+            "https://cdn.jsdelivr.net/gh/LingYi-Liang/StellarBladeCompanions@main/release/latest.json",
+            "https://fastly.jsdelivr.net/gh/LingYi-Liang/StellarBladeCompanions@main/release/latest.json",
+            "https://raw.githubusercontent.com/LingYi-Liang/StellarBladeCompanions/main/release/latest.json",
+        };
         sealed class ReleaseAsset
         {
             public string name { get; set; }
             public string browser_download_url { get; set; }
             public string digest { get; set; }
+            public long size { get; set; }
         }
         sealed class Release
         {
             public string tag_name { get; set; }
+            public string published_at { get; set; }
             public ReleaseAsset[] assets { get; set; }
         }
         public bool Configured { get { return !String.IsNullOrWhiteSpace(manifestUrl); } }
+        public bool IsOfficialFeed { get { return String.Equals(manifestUrl, OfficialFeed, StringComparison.Ordinal); } }
 
         public UpdateClient(string manifestUrl)
         {
@@ -115,6 +169,28 @@ namespace StellarBladeCompanions
                 result.Scheme != "https" || result.UserInfo.Length != 0)
                 throw new InvalidDataException("An update URL must use HTTPS.");
             return result;
+        }
+
+        static string FreshUrl(string url)
+        {
+            var builder = new UriBuilder(Https(url));
+            var query = builder.Query;
+            if (!String.IsNullOrEmpty(query) && query.StartsWith("?", StringComparison.Ordinal))
+                query = query.Substring(1);
+            builder.Query = (String.IsNullOrEmpty(query) ? "" : query + "&") + "sc_t=" + Guid.NewGuid().ToString("N");
+            return builder.Uri.AbsoluteUri;
+        }
+
+        static List<string> ExpandMirrors(string githubUrl)
+        {
+            var list = new List<string>();
+            if (!String.IsNullOrEmpty(githubUrl) && githubUrl.StartsWith("https://github.com/", StringComparison.Ordinal))
+            {
+                list.Add("https://ghfast.top/" + githubUrl);
+                list.Add("https://gh-proxy.com/" + githubUrl);
+            }
+            if (!String.IsNullOrEmpty(githubUrl)) list.Add(githubUrl);
+            return list;
         }
 
         async Task<byte[]> Download(string url, int maxSize)
@@ -137,7 +213,7 @@ namespace StellarBladeCompanions
 
                     using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (var output = new MemoryStream())
-                    using (var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                    using (var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(45)))
                     {
                         var block = new byte[16 * 1024];
                         int count;
@@ -154,42 +230,216 @@ namespace StellarBladeCompanions
             throw new InvalidDataException("The update server redirected too many times.");
         }
 
-        internal static UpdateOffer ParseOffer(string content, bool official)
+        internal static UpdateOffer ParseManifestObject(Dictionary<string, object> map)
         {
-            var json = new JavaScriptSerializer();
-            if (!official) return json.Deserialize<UpdateOffer>(content);
+            if (map == null) return null;
+            object verObj, shaObj, urlObj, dateObj, sizeObj, notesObj, dlObj, kindObj;
+            string ver = map.TryGetValue("version", out verObj) ? verObj as string : null;
+            string sha = map.TryGetValue("sha256", out shaObj) ? shaObj as string : null;
+            string primaryUrl = map.TryGetValue("url", out urlObj) ? urlObj as string : null;
+            var urls = new List<string>();
+            if (map.TryGetValue("downloads", out dlObj))
+            {
+                var arr = dlObj as object[] ?? (dlObj is System.Collections.ArrayList
+                    ? ((System.Collections.ArrayList)dlObj).ToArray() : null);
+                if (arr != null)
+                {
+                    foreach (var item in arr)
+                    {
+                        var entry = item as Dictionary<string, object>;
+                        object u;
+                        if (entry != null && entry.TryGetValue("url", out u) && u is string && !String.IsNullOrEmpty((string)u))
+                            urls.Add((string)u);
+                    }
+                }
+            }
+            if (String.IsNullOrEmpty(primaryUrl) && urls.Count > 0) primaryUrl = urls[urls.Count - 1];
+            if (!String.IsNullOrEmpty(primaryUrl) && !urls.Contains(primaryUrl)) urls.Add(primaryUrl);
+            long parsedSize = 0;
+            if (map.TryGetValue("size", out sizeObj) && sizeObj != null)
+                Int64.TryParse(Convert.ToString(sizeObj, CultureInfo.InvariantCulture), NumberStyles.None, CultureInfo.InvariantCulture, out parsedSize);
+            string kind = map.TryGetValue("packageKind", out kindObj) ? kindObj as string : null;
+            if (String.IsNullOrEmpty(kind))
+                kind = primaryUrl != null && primaryUrl.EndsWith("-win64.zip", StringComparison.OrdinalIgnoreCase) ? "app" : "mod";
+            var offer = new UpdateOffer
+            {
+                version = ver,
+                url = primaryUrl,
+                urls = urls,
+                sha256 = sha,
+                date = map.TryGetValue("date", out dateObj) ? dateObj as string ?? "" : "",
+                size = parsedSize,
+                packageKind = kind,
+                notes = map.TryGetValue("notes", out notesObj) ? notesObj as Dictionary<string, object> : null,
+            };
+            offer.Validate();
+            return offer;
+        }
+
+        internal static UpdateOffer ParseOffer(string content, bool official, bool preferFullApp = false)
+        {
+            var json = new JavaScriptSerializer { MaxJsonLength = MaxManifest, RecursionLimit = 16 };
+            if (!official)
+            {
+                var rawMap = json.DeserializeObject(content) as Dictionary<string, object>;
+                if (rawMap == null) throw new InvalidDataException("The update manifest is empty.");
+                return ParseManifestObject(rawMap);
+            }
             var release = json.Deserialize<Release>(content);
             if (release == null || release.tag_name == null || !release.tag_name.StartsWith("v", StringComparison.Ordinal))
                 throw new InvalidDataException("The release has no version tag.");
-            string version = PackageStamp.ParseVersion(release.tag_name.Substring(1)).ToString();
-            string name = Game.ModName + "-" + version + "-mod.zip";
-            var asset = (release.assets ?? new ReleaseAsset[0]).SingleOrDefault(item => item.name == name);
+            string version = PackageStamp.NormalizeVersion(release.tag_name.Substring(1));
+            var assets = release.assets ?? new ReleaseAsset[0];
+            string appName = Game.ModName + "-" + version + "-win64.zip";
+            string modName = Game.ModName + "-" + version + "-mod.zip";
+            ReleaseAsset asset = null;
+            string kind = "mod";
+            if (preferFullApp)
+            {
+                asset = assets.SingleOrDefault(item => item.name == appName);
+                if (asset != null) kind = "app";
+            }
+            if (asset == null)
+            {
+                asset = assets.SingleOrDefault(item => item.name == modName);
+                kind = "mod";
+            }
+            if (asset == null && !preferFullApp)
+            {
+                asset = assets.SingleOrDefault(item => item.name == appName);
+                if (asset != null) kind = "app";
+            }
             if (asset == null || asset.digest == null || !asset.digest.StartsWith("sha256:", StringComparison.Ordinal))
                 throw new InvalidDataException("The official release has no verified mod package.");
-            var offer = new UpdateOffer { version = version, url = asset.browser_download_url, sha256 = asset.digest.Substring(7) };
+            var offer = new UpdateOffer
+            {
+                version = version,
+                url = asset.browser_download_url,
+                urls = ExpandMirrors(asset.browser_download_url),
+                sha256 = asset.digest.Substring(7),
+                date = release.published_at ?? "",
+                size = asset.size,
+                packageKind = kind,
+            };
             offer.Validate();
             return offer;
         }
 
         public async Task<UpdateOffer> Check()
         {
-            var bytes = await Download(manifestUrl, MaxManifest).ConfigureAwait(false);
-            var offer = ParseOffer(Encoding.UTF8.GetString(bytes), manifestUrl == OfficialFeed);
-            if (offer == null) throw new InvalidDataException("The update manifest is empty.");
-            offer.Validate();
-            return offer;
+            return await Check(false).ConfigureAwait(false);
+        }
+
+        public async Task<UpdateOffer> Check(bool preferFullApp)
+        {
+            if (!IsOfficialFeed)
+            {
+                var customBytes = await Download(manifestUrl, MaxManifest).ConfigureAwait(false);
+                var customOffer = ParseOffer(Encoding.UTF8.GetString(customBytes), false, preferFullApp);
+                if (customOffer == null) throw new InvalidDataException("The update manifest is empty.");
+                customOffer.Validate();
+                return customOffer;
+            }
+            UpdateOffer best = null;
+            if (preferFullApp)
+            {
+                foreach (var mirror in ManifestMirrors)
+                {
+                    try
+                    {
+                        var mirrorBytes = await Download(FreshUrl(mirror), MaxManifest).ConfigureAwait(false);
+                        var candidate = ParseOffer(Encoding.UTF8.GetString(mirrorBytes), false, true);
+                        if (candidate != null && (best == null || PackageStamp.CompareVersions(candidate.version, best.version) > 0))
+                            best = candidate;
+                        if (best != null) break;
+                    }
+                    catch (Exception) { }
+                }
+            }
+            try
+            {
+                var bytes = await Download(FreshUrl(manifestUrl), MaxManifest).ConfigureAwait(false);
+                var official = ParseOffer(Encoding.UTF8.GetString(bytes), true, preferFullApp);
+                if (official != null)
+                {
+                    if (best == null || PackageStamp.CompareVersions(official.version, best.version) > 0)
+                        best = official;
+                    else if (best.version == official.version && !String.Equals(best.sha256, official.sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        official.notes = best.notes;
+                        best = official;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                if (best == null) throw;
+            }
+            if (best == null) throw new InvalidDataException("The update manifest is empty.");
+            best.Validate();
+            return best;
+        }
+
+        public async Task<UpdateOffer> FindVersionOffer(string targetVersion)
+        {
+            targetVersion = PackageStamp.NormalizeVersion(targetVersion);
+            var json = new JavaScriptSerializer { MaxJsonLength = MaxManifest, RecursionLimit = 16 };
+            if (IsOfficialFeed)
+            {
+                foreach (var mirror in ManifestMirrors)
+                {
+                    try
+                    {
+                        var url = FreshUrl(mirror.Replace("latest.json", "versions.json"));
+                        var bytes = await Download(url, MaxManifest).ConfigureAwait(false);
+                        var root = json.DeserializeObject(Encoding.UTF8.GetString(bytes)) as Dictionary<string, object>;
+                        object listObj;
+                        if (root == null || !root.TryGetValue("versions", out listObj)) continue;
+                        var arr = listObj as object[] ?? (listObj is System.Collections.ArrayList
+                            ? ((System.Collections.ArrayList)listObj).ToArray() : null);
+                        if (arr == null) continue;
+                        foreach (var item in arr)
+                        {
+                            var entry = item as Dictionary<string, object>;
+                            object v;
+                            if (entry != null && entry.TryGetValue("version", out v) &&
+                                String.Equals(v as string, targetVersion, StringComparison.Ordinal))
+                                return ParseManifestObject(entry);
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                var tagBytes = await Download(FreshUrl(OfficialReleases + "/tags/v" + targetVersion), MaxManifest).ConfigureAwait(false);
+                return ParseOffer(Encoding.UTF8.GetString(tagBytes), true, true);
+            }
+            var single = await Check(true).ConfigureAwait(false);
+            if (single != null && single.version == targetVersion) return single;
+            throw new InvalidDataException("Requested version was not found in the configured feed.");
         }
 
         public async Task<byte[]> Fetch(UpdateOffer offer)
         {
-            var bytes = await Download(offer.url, MaxArchive).ConfigureAwait(false);
-            using (var sha = SHA256.Create())
+            var candidates = offer.urls != null && offer.urls.Count > 0 ? offer.urls : new List<string> { offer.url };
+            Exception lastError = null;
+            foreach (var candidate in candidates)
             {
-                var hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "");
-                if (!String.Equals(hash, offer.sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The downloaded archive did not match its SHA-256 checksum.");
+                try
+                {
+                    var bytes = await Download(candidate, MaxArchive).ConfigureAwait(false);
+                    using (var sha = SHA256.Create())
+                    {
+                        var hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "");
+                        if (!String.Equals(hash, offer.sha256, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("The downloaded archive did not match its SHA-256 checksum.");
+                    }
+                    return bytes;
+                }
+                catch (Exception error)
+                {
+                    lastError = error;
+                }
             }
-            return bytes;
+            throw lastError ?? new InvalidDataException("Download failed.");
         }
 
         public void Dispose() { http.Dispose(); }
@@ -235,9 +485,9 @@ namespace StellarBladeCompanions
             return Regex.IsMatch(name, @"\AScripts/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.lua\z");
         }
 
-        public static void InstallBundled(Game game, string payload, string version)
+        public static void InstallBundled(Game game, string payload, string version, bool allowDowngrade = false)
         {
-            Install(game, version, stage =>
+            Install(game, version, allowDowngrade, stage =>
             {
                 foreach (var file in Files(payload))
                 {
@@ -250,9 +500,9 @@ namespace StellarBladeCompanions
             });
         }
 
-        public static void InstallDownload(Game game, byte[] archive, string version)
+        public static void InstallDownload(Game game, byte[] archive, string version, bool allowDowngrade = false)
         {
-            Install(game, version, stage =>
+            Install(game, version, allowDowngrade, stage =>
             {
                 using (var zip = new ZipArchive(new MemoryStream(archive), ZipArchiveMode.Read))
                 {
@@ -411,11 +661,11 @@ namespace StellarBladeCompanions
             });
         }
 
-        static void Install(Game game, string version, Action<string> fill)
+        static void Install(Game game, string version, bool allowDowngrade, Action<string> fill)
         {
             WithInstallLock(game, (target, work, previous) =>
             {
-                if (Directory.Exists(target) && PackageStamp.ParseVersion(VerifiedVersion(target)) > PackageStamp.ParseVersion(version))
+                if (!allowDowngrade && Directory.Exists(target) && PackageStamp.CompareVersions(VerifiedVersion(target), version) > 0)
                     throw new InvalidOperationException("This package is older than the installed mod.");
                 var stage = Path.Combine(work, "stage");
                 DeleteTree(stage);
@@ -423,7 +673,7 @@ namespace StellarBladeCompanions
                 try
                 {
                     fill(stage);
-                    if (VerifiedVersion(stage, false) != PackageStamp.ParseVersion(version).ToString())
+                    if (VerifiedVersion(stage, false) != PackageStamp.NormalizeVersion(version))
                         throw new InvalidDataException("The package has a mismatched version.");
                     File.WriteAllText(Path.Combine(stage, "enabled.txt"), "");
                     Directory.CreateDirectory(Path.Combine(stage, "Runtime"));

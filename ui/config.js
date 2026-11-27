@@ -35,7 +35,7 @@
     if (Number.isInteger(survival.regen_rate) && survival.regen_rate > 10 && survival.regen_rate <= 20) {
       survival.regen_rate = 10;
     }
-    return {
+    const base = {
       form: forms[id], stance: "retaliate", follow: "mid", sprint: true, regroup: true,
       ...overrides,
       survival,
@@ -44,6 +44,9 @@
         boss: {damage: 120, taken: 70, ...overrides.scaling?.boss},
       },
     };
+    if (id === "scarlet") base.hide_hat = typeof overrides.hide_hat === "boolean" ? overrides.hide_hat : false;
+    else delete base.hide_hat;
+    return base;
   }
 
   function defaults(input = {}) {

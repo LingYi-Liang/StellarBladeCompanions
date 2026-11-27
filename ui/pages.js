@@ -68,14 +68,20 @@
     uninstall: ["同伴 MOD 已卸载。", "The companion mod was uninstalled."],
     update: ["同伴 MOD 已更新。", "The companion mod was updated."],
     rollback: ["同伴 MOD 已回退。", "The previous version was restored."],
+    applyVersion: ["已切换至所选版本。", "Switched to the selected version."],
+    restarting: ["正在重启助手并切换版本…", "Restarting the assistant into the selected version…"],
     selectGame: ["已选定游戏目录。", "Game folder selected."],
     setGamePath: ["已保存游戏目录。", "Game folder saved."]
   };
+
+  const sectionHeaders = new Set(["新增内容", "体验调整", "问题修复", "What's new", "Adjustments", "Fixes"]);
 
   let context, currentPage, root;
   let recording, frame, bindingNote = "";
   let pathDraft = null;
   let operation = null;
+  let refreshBusy = false;
+  let updateCheck = { checking: false, latest: false, offer: null, error: null };
   let renderedKey;
 
   function t(zh, en) { return context.t(zh, en); }
@@ -84,6 +90,110 @@
     return String(value ?? "").replace(/[&<>"']/g, char => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
     })[char]);
+  }
+
+  function formatInline(value) {
+    return html(value).replace(/~~(.+?)~~/g, "<s>$1</s>");
+  }
+
+  function parseSemver(value) {
+    if (typeof value !== "string") return null;
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta-([1-9]\d*))?$/.exec(value.trim());
+    if (!match) return null;
+    return {
+      base: `${match[1]}.${match[2]}.${match[3]}`,
+      parts: [Number(match[1]), Number(match[2]), Number(match[3])],
+      beta: match[4] ? Number(match[4]) : 0
+    };
+  }
+
+  function compareVersions(left, right) {
+    const a = parseSemver(left);
+    const b = parseSemver(right);
+    if (!a || !b) return String(left ?? "").localeCompare(String(right ?? ""));
+    for (let i = 0; i < 3; i++) {
+      if (a.parts[i] !== b.parts[i]) return a.parts[i] - b.parts[i];
+    }
+    if (a.beta === b.beta) return 0;
+    if (a.beta === 0) return 1;
+    if (b.beta === 0) return -1;
+    return a.beta - b.beta;
+  }
+
+  function parseNotes(notes, lang) {
+    const lines = Array.isArray(notes?.[lang]) ? notes[lang]
+      : Array.isArray(notes?.zh) ? notes.zh
+      : Array.isArray(notes?.en) ? notes.en : [];
+    if (!lines.length) return null;
+    const title = String(lines[0] ?? "");
+    const sections = [];
+    let current = null;
+    for (let i = 1; i < lines.length; i++) {
+      const line = String(lines[i] ?? "").trim();
+      if (!line) continue;
+      if (sectionHeaders.has(line)) {
+        current = { heading: line, items: [] };
+        sections.push(current);
+      } else {
+        if (!current) {
+          current = { heading: t("更新要点", "Highlights"), items: [] };
+          sections.push(current);
+        }
+        current.items.push(line);
+      }
+    }
+    return { title, sections };
+  }
+
+  function buildPreviewBulletin(version, lang) {
+    const parsed = parseSemver(version);
+    if (!parsed || parsed.beta <= 0) return null;
+    const entry = window.SCPreviewNotes?.[parsed.base];
+    if (!entry) return null;
+    const groupDefs = [
+      ["added", t("新增内容", "What's new")],
+      ["adjustments", t("体验调整", "Adjustments")],
+      ["fixes", t("问题修复", "Fixes")]
+    ];
+    const sections = [];
+    for (const [field, heading] of groupDefs) {
+      const chains = Array.isArray(entry[field]) ? entry[field] : [];
+      const items = [];
+      for (const chain of chains) {
+        if (!Array.isArray(chain)) continue;
+        const visible = chain.filter(rev => (rev.since || 1) <= parsed.beta);
+        if (!visible.length) continue;
+        const latest = visible[visible.length - 1];
+        const text = latest[lang] || latest.zh || latest.en || "";
+        if (!text) continue;
+        items.push(latest.deprecated ? `~~${text}~~` : text);
+      }
+      if (items.length) sections.push({ heading, items });
+    }
+    return {
+      title: entry.title?.[lang] || entry.title?.zh || entry.title?.en || version,
+      base: entry.base || null,
+      sections
+    };
+  }
+
+  function renderBulletinBody(bulletin) {
+    if (!bulletin) return `<p class="desc">${t("暂无更新说明。", "No release notes available.")}</p>`;
+    return `<div class="bulletin-body">
+      ${bulletin.title ? `<p class="bulletin-lead">${formatInline(bulletin.title)}</p>` : ""}
+      ${bulletin.base ? `<p class="bulletin-sub">${t(`基于正式版 v${html(bulletin.base)} 的内测累积改动`, `Cumulative beta changes since v${html(bulletin.base)}`)}</p>` : ""}
+      ${bulletin.sections.map(sec => `
+        <div class="bulletin-sec">
+          <h5>${html(sec.heading)}</h5>
+          <ul>${sec.items.map(item => `<li>${formatInline(item)}</li>`).join("")}</ul>
+        </div>`).join("")}
+    </div>`;
+  }
+
+  function shortDate(iso) {
+    if (typeof iso !== "string" || !iso) return "";
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
+    return match ? match[1] : "";
   }
 
   function isUnbound(name) {
@@ -193,30 +303,135 @@
       [t("配置错误", "Configuration error"), status.features?.config_error],
       [t("窗口背景", "Window background"), state.acrylic ? "Acrylic" : "CSS"]
     ];
-    return `<details class="aux-diagnostics">
+    return `<details class="aux-diagnostics" data-detail="diagnostics">
       <summary>${t("运行时诊断", "Runtime diagnostics")}</summary>
       <dl>${rows.map(([name, value]) => `<dt>${name}</dt><dd>${html(value || "—")}</dd>`).join("")}</dl>
-      ${status.protocol ? `<details><summary>${t("状态详情", "Status details")}</summary>
+      ${status.protocol ? `<details data-detail="diagnostics-raw"><summary>${t("状态详情", "Status details")}</summary>
         <pre>${html(JSON.stringify(status, null, 2))}</pre></details>` : ""}
+    </details>`;
+  }
+
+  function renderVersionHistory(state, lang, managing) {
+    const changelog = Array.isArray(window.SCChangelog) ? window.SCChangelog : [];
+    const localList = Array.isArray(state.localVersions) ? state.localVersions : [];
+    const localSet = new Set(localList);
+    const byVer = new Map();
+    for (const item of changelog) {
+      if (item?.version) byVer.set(item.version, { ...item });
+    }
+    for (const ver of localList) {
+      if (!byVer.has(ver)) {
+        byVer.set(ver, { version: ver, date: "", canSwitch: true, notes: null });
+      }
+    }
+    if (updateCheck.offer?.version && !byVer.has(updateCheck.offer.version)) {
+      byVer.set(updateCheck.offer.version, {
+        version: updateCheck.offer.version,
+        date: updateCheck.offer.date || "",
+        canSwitch: true,
+        notes: updateCheck.offer.notes || null
+      });
+    }
+    const entries = [...byVer.values()].sort((a, b) => compareVersions(b.version, a.version));
+    const currentApp = state.packageVersion || "";
+    const currentMod = state.installed ? (state.installedVersion || "") : "";
+    const baseline = currentApp || currentMod || "0.0.0";
+    const blocked = !state.gameFound || !state.ue4ss || state.gameRunning || managing;
+
+    return `<details class="aux-history" data-detail="history">
+      <summary>${t("历史版本与一键版本回退", "Version history & rollback")}</summary>
+      <p class="desc">${t(
+        "升级或回退版本会同步替换桌面助手与游戏内模组，完成后直接变为所选版本号，个人设置与上次小队自动保留（需先退出游戏）。",
+        "Switching or rolling back replaces both the desktop assistant and the in-game mod with the selected version while preserving your settings (exit the game first)."
+      )}</p>
+      <div class="history-list">
+        ${entries.map(entry => {
+          const ver = entry.version;
+          const parsedVer = parseSemver(ver);
+          const isBeta = parsedVer && parsedVer.beta > 0;
+          const isActive = ver === currentApp && (!state.installed || ver === currentMod);
+          const isLocal = localSet.has(ver);
+          const switchable = !isActive && (entry.canSwitch !== false || isLocal);
+          const canApply = switchable && !blocked && (isLocal || state.updateConfigured);
+          const isRollback = compareVersions(ver, baseline) < 0;
+          const actionLabel = isRollback
+            ? t(`回退至 v${ver}`, `Roll back to v${ver}`)
+            : t(`切换至 v${ver}`, `Switch to v${ver}`);
+          const bulletin = isBeta ? buildPreviewBulletin(ver, lang) : parseNotes(entry.notes, lang);
+          const dateText = shortDate(entry.date);
+          return `<div class="history-item${isActive ? " is-current" : ""}">
+            <div class="history-head">
+              <div class="history-meta">
+                <b>v${html(ver)}</b>
+                ${dateText ? `<span class="history-date">${html(dateText)}</span>` : ""}
+                ${isBeta ? `<span class="ver-chip is-beta">${t("内测版", "BETA")}</span>` : ""}
+                ${isActive ? `<span class="ver-chip">${t("当前版本", "Current")}</span>` : ""}
+                ${!isActive && isLocal ? `<span class="ver-chip is-muted">${t("本地已缓存", "Cached")}</span>` : ""}
+              </div>
+              ${switchable ? `<button type="button" class="ghost aux-inline-btn" data-apply-version="${html(ver)}" ${canApply ? "" : "disabled"}>${html(actionLabel)}</button>` : ""}
+            </div>
+            ${bulletin?.title ? `<p class="history-summary">${formatInline(bulletin.title)}</p>` : ""}
+          </div>`;
+        }).join("")}
+      </div>
     </details>`;
   }
 
   function settings() {
     const { snapshot, config } = context;
     const state = snapshot.settings ?? {};
-    const managing = operation || state.installBusy;
+    const managing = Boolean(operation || state.installBusy || updateCheck.checking);
     const path = pathDraft ?? state.gamePath ?? "";
     const status = state.installed
       ? t("已安装", "Installed") + (state.installedVersion ? " · " + html(state.installedVersion) : "")
       : t("未安装", "Not installed");
     const installHint = !state.gameFound ? t("请选择《剑星》的安装目录。", "Select the Stellar Blade installation folder.")
       : !state.ue4ss ? t("安装同伴 MOD 前需要 UE4SS。", "UE4SS is needed to install the companion mod.")
-      : state.gameRunning ? t("退出游戏后即可管理 MOD。", "Exit the game to manage the mod.")
+      : state.gameRunning ? t("退出游戏后即可安装、升级或回退版本。", "Exit the game to install, update, or roll back versions.")
       : !(state.updateConfigured || state.bundledUpdateAvailable)
         ? t("此版本未配置更新来源。", "No update source is configured for this build.") : "";
     const tribe = config.tribe_mode;
     const language = state.language === "en" ? "en" : "zh";
     const notices = t("游戏内提示", "In-game notices");
+    const pkgVer = state.packageVersion || "";
+    const parsedPkg = parseSemver(pkgVer);
+    const isBeta = state.isBeta === true || Boolean(parsedPkg && parsedPkg.beta > 0);
+    const channelBadge = pkgVer
+      ? ` <span class="ver-chip${isBeta ? " is-beta" : ""}">${isBeta ? t("内测版", "BETA") : t("正式版", "STABLE")}</span>`
+      : "";
+
+    const changelog = Array.isArray(window.SCChangelog) ? window.SCChangelog : [];
+    const activeVer = pkgVer || state.installedVersion || changelog[0]?.version || "";
+    const activeEntry = changelog.find(item => item.version === activeVer) || changelog[0] || null;
+    const activeBulletin = isBeta
+      ? buildPreviewBulletin(activeVer, language)
+      : parseNotes(activeEntry?.notes, language);
+    const bulletinVer = isBeta ? activeVer : (activeEntry?.version || activeVer);
+
+    const offer = updateCheck.offer;
+    const baselineVer = pkgVer || state.installedVersion || "0.0.0";
+    const hasNewerOffer = offer && compareVersions(offer.version, baselineVer) > 0;
+    const offerBulletin = hasNewerOffer
+      ? (parseNotes(offer.notes, language) || parseNotes(changelog.find(item => item.version === offer.version)?.notes, language))
+      : null;
+    const canApplyOffer = hasNewerOffer && state.gameFound && state.ue4ss && !state.gameRunning && !managing;
+    const onlineStatusText = updateCheck.checking
+      ? t("正在连接更新源查询最新版本…", "Checking release feeds…")
+      : updateCheck.error
+        ? t("暂时无法连接更新源，请稍后重试。", "Could not reach the update feed right now.")
+        : hasNewerOffer
+          ? t(`检测到新版本 v${offer.version}`, `New version v${offer.version} available`)
+          : updateCheck.latest
+            ? t(`当前已是最新版本（v${pkgVer || state.installedVersion || "—"}）`, `Up to date (v${pkgVer || state.installedVersion || "—"})`)
+            : t("支持从镜像加速源与 GitHub 检测整包更新与公告", "Checks mirror feeds and GitHub Releases for full-package updates");
+
+    const hasActiveAllies = snapshot.connected && (
+      (Array.isArray(snapshot.status?.companions) && snapshot.status.companions.length > 0) ||
+      Boolean(snapshot.status?.guest) ||
+      (Array.isArray(snapshot.status?.guests) && snapshot.status.guests.length > 0)
+    );
+    const canRefreshAll = Boolean(context.canCommand?.(snapshot, "refresh_appearance")) && hasActiveAllies && !refreshBusy;
+
     return `
       <div class="head aux-head"><h1 class="name">${t("设置", "Settings")}</h1></div>
       <div class="grid aux-grid">
@@ -230,14 +445,33 @@
           </form>
           <div class="row"><span>UE4SS</span>
             <span class="val">${state.ue4ss ? t("已检测到", "Detected") : t("未检测到", "Missing")}</span></div>`, true)}
-        ${card(t("MOD 管理", "Mod management"), "INSTALL", `
+        ${card(t("模组更新与公告", "Mod updates & bulletin"), "UPDATE", `
           <div class="row"><span>${t("安装状态", "Installation")}</span><span class="val">${status}</span></div>
           <div class="row"><span>${t("随助手提供的版本", "Bundled version")}</span>
-            <span class="val">${html(state.packageVersion || "—")}</span></div>
+            <span class="val">${html(pkgVer || "—")}${channelBadge}</span></div>
           ${state.rollbackVersion ? `<div class="row"><span>${t("可回退版本", "Previous version")}</span>
             <span class="val">${html(state.rollbackVersion)}</span></div>` : ""}
           ${installButtons(state)}
-          <p class="desc">${installHint}</p>`)}
+          <div class="aux-online-bar">
+            <span class="aux-online-note" data-online-status>${html(onlineStatusText)}</span>
+            <button type="button" class="ghost aux-inline-btn" data-check-online ${managing || !state.updateConfigured ? "disabled" : ""}>${t("检测新版本", "Check online")}</button>
+          </div>
+          ${hasNewerOffer ? `<div class="aux-offer">
+            <div class="aux-offer-head">
+              <div><b>${t(`新版本 v${html(offer.version)} 更新公告`, `Release v${html(offer.version)} announcement`)}</b>
+                ${offer.date ? `<span class="history-date">${html(shortDate(offer.date))}</span>` : ""}</div>
+              <button type="button" class="ghost aux-inline-btn is-primary" data-apply-version="${html(offer.version)}" ${canApplyOffer ? "" : "disabled"}>${t(`立即更新至 v${html(offer.version)}`, `Update to v${html(offer.version)}`)}</button>
+            </div>
+            ${renderBulletinBody(offerBulletin)}
+          </div>` : ""}
+          ${installHint ? `<p class="desc">${installHint}</p>` : ""}
+          <details class="aux-bulletin" data-detail="bulletin" open>
+            <summary>${isBeta
+              ? t(`内测版累积更新公告 · v${html(bulletinVer)}`, `Beta preview bulletin · v${html(bulletinVer)}`)
+              : t(`当前版本更新公告 · v${html(bulletinVer)}`, `Release bulletin · v${html(bulletinVer)}`)}</summary>
+            ${renderBulletinBody(activeBulletin)}
+          </details>
+          ${renderVersionHistory(state, language, managing)}`, true)}
         ${card(t("小队偏好", "Squad preferences"), "SQUAD", `
           <div class="row"><span>${t("阵营策略", "Enemy targeting")}</span></div>
           <div class="seg aux-tribe" role="group" aria-label="${t("阵营策略", "Enemy targeting")}">
@@ -258,7 +492,10 @@
               aria-label="${t("原版高攻 AI", "Vanilla Boss AI")}"></button></div>
           <div class="row aux-restore"><span>${notices}</span>
             <button type="button" class="sw" role="switch" data-notices aria-checked="${config.notices}"
-              aria-label="${notices}"></button></div>`)}
+              aria-label="${notices}"></button></div>
+          <div class="row aux-restore"><div><span>${t("外观模组同步", "Outfit mod sync")}</span>
+            <small>${t("角色替换类模组会自动跟随生效；若在游戏途中切换了动态换装模组，点击即可重新载入场上同伴与友方助战角色外观。", "Character replacement mods apply automatically; if you switch dynamic outfit mods mid-session, click to reload active companions and friendly allies in place.")}</small></div>
+            <button type="button" class="ghost aux-inline-btn" data-refresh-all-appearance ${canRefreshAll ? "" : "disabled"}>${t("刷新场上外观", "Refresh active")}</button></div>`, true)}
         ${card(t("语言", "Language"), "LANGUAGE", `
           <div class="seg aux-language" role="group" aria-label="${t("语言", "Language")}">
             <button type="button" data-language="zh" aria-pressed="${language === "zh"}">中文</button>
@@ -276,16 +513,21 @@
   function redraw() {
     const oldGrid = root.querySelector(".aux-grid");
     const scrollTop = oldGrid?.scrollTop ?? 0;
-    const details = Array.from(root.querySelectorAll("details"), entry => entry.open);
+    const detailKey = (entry, index) => entry.dataset.detail || `${entry.className}#${index}`;
+    const details = new Map(Array.from(root.querySelectorAll("details"), (entry, index) => [detailKey(entry, index), entry.open]));
     const focused = root.contains(document.activeElement) ? document.activeElement : null;
     const focusAttrs = ["data-bind", "data-language", "data-tribe", "data-restore", "data-pass-through",
-      "data-native-ai", "data-notices", "data-operation", "data-scenario", "name", "data-reset-keys"];
+      "data-native-ai", "data-notices", "data-operation", "data-check-online", "data-apply-version",
+      "data-refresh-all-appearance", "data-scenario", "name", "data-reset-keys"];
     const focusAttr = focusAttrs.find(attr => focused?.hasAttribute(attr));
     const focusValue = focusAttr ? focused.getAttribute(focusAttr) : null;
     const range = focused?.name === "gamePath" ? [focused.selectionStart, focused.selectionEnd] : null;
     root.innerHTML = currentPage === "hotkeys" ? hotkeys() : settings();
     root.querySelector(".aux-grid").scrollTop = scrollTop;
-    root.querySelectorAll("details").forEach((entry, index) => { entry.open = details[index] ?? false; });
+    root.querySelectorAll("details").forEach((entry, index) => {
+      const key = detailKey(entry, index);
+      if (details.has(key)) entry.open = details.get(key);
+    });
     if (focusAttr) {
       const replacement = [...root.querySelectorAll(`[${focusAttr}]`)]
         .find(el => el.getAttribute(focusAttr) === focusValue);
@@ -406,15 +648,60 @@
     operation = type;
     redraw();
     try {
-      const response = await context.request(type, params, type === "selectGame" ? 900000 : 65000);
+      const response = await context.request(type, params, type === "selectGame" ? 900000 : 120000);
       if (response.ok && (type === "selectGame" || type === "setGamePath")) pathDraft = null;
+      if (response.ok && (type === "applyVersion" || type === "update")) {
+        updateCheck = { checking: false, latest: false, offer: null, error: null };
+      }
       if (response.code === "cancelled") return;
-      const message = errors[response.code] ?? (response.ok ? completed[type] : null);
+      const message = errors[response.code] ?? completed[response.code] ?? (response.ok ? completed[type] : null);
       context.notify(message ? t(...message) : t("操作未完成，请查看诊断。", "The operation did not complete. Check diagnostics."));
     } catch {
       context.notify(t(...errors.io_error));
     } finally {
       operation = null;
+      if (currentPage === "settings" && !root.hidden) redraw();
+    }
+  }
+
+  async function checkOnlineUpdates() {
+    if (operation || updateCheck.checking) return;
+    updateCheck = { checking: true, latest: false, offer: null, error: null };
+    redraw();
+    try {
+      const response = await context.request("checkUpdate", {}, 25000);
+      if (response.ok) {
+        const offer = response.data?.offer ?? null;
+        const latest = Boolean(response.data?.latest);
+        updateCheck = { checking: false, latest, offer, error: null };
+        if (offer && !latest) {
+          context.notify(t(`发现新版本 v${offer.version}，可在下方查看更新公告。`, `Version v${offer.version} is available. Read the announcement below.`));
+        } else {
+          context.notify(t(...errors.up_to_date));
+        }
+      } else {
+        updateCheck = { checking: false, latest: false, offer: null, error: response.code || "update_failed" };
+        context.notify(t(...(errors[response.code] ?? errors.update_failed)));
+      }
+    } catch {
+      updateCheck = { checking: false, latest: false, offer: null, error: "io_error" };
+      context.notify(t(...errors.io_error));
+    } finally {
+      if (currentPage === "settings" && !root.hidden) redraw();
+    }
+  }
+
+  async function refreshAllAppearances() {
+    if (refreshBusy || !context.command) return;
+    refreshBusy = true;
+    redraw();
+    try {
+      await context.command("refresh_appearance", {}, {
+        batch: true,
+        success: () => t("场上同伴外观已刷新。", "Companion appearances refreshed.")
+      });
+    } finally {
+      refreshBusy = false;
       if (currentPage === "settings" && !root.hidden) redraw();
     }
   }
@@ -435,6 +722,9 @@
       finishRecording();
       void context.saveConfig(config => { config.keys = window.SCConfig.defaults().keys; });
     } else if (data.operation) void manage(data.operation);
+    else if (data.checkOnline !== undefined) void checkOnlineUpdates();
+    else if (data.applyVersion) void manage("applyVersion", { version: data.applyVersion });
+    else if (data.refreshAllAppearance !== undefined) void refreshAllAppearances();
     else if (data.tribe && data.tribe !== context.config.tribe_mode) {
       void context.saveConfig(config => { config.tribe_mode = data.tribe; });
     } else if (data.restore !== undefined) {
@@ -478,6 +768,8 @@
         ? JSON.stringify([t("zh", "en"), config.keys])
         : JSON.stringify([t("zh", "en"), snapshot.settings, snapshot.connected, snapshot.scenario, snapshot.acrylic,
           snapshot.diagnostics, snapshot.status?.build, snapshot.status?.session, snapshot.status?.features?.config_error,
+          snapshot.status?.companions?.length, Boolean(snapshot.status?.guest), snapshot.status?.guests?.length,
+          updateCheck, refreshBusy,
           config.tribe_mode, config.restore_squad, config.pass_through, config.native_ai, config.notices]);
       if (key !== renderedKey) {
         const animate = renderedKey === undefined;

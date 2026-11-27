@@ -7,23 +7,23 @@
 <table>
   <thead>
     <tr>
-      <th width="50%">⬇️ 下载最新版 · v2.3.2（中文）</th>
-      <th width="50%">⬇️ Download Latest · v2.3.2 (English)</th>
+      <th width="50%">⬇️ 下载最新版 · v2.3.3（中文）</th>
+      <th width="50%">⬇️ Download Latest · v2.3.3 (English)</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>
-        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.2-win64.zip">📦 下载完整桌面版（推荐 · Win64.zip）</a></strong><br>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-win64.zip">📦 下载完整桌面版（推荐 · Win64.zip）</a></strong><br>
         含中英双语桌面助手 + 游戏内 MOD + 使用说明，一键安装与在线更新。</p>
-        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.2-manual.zip">🗂️ 下载纯手动安装包（Manual.zip）</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">查看最新发行页</a></p>
-        <p><sub>🔄 已安装旧版的用户可直接在桌面助手「设置 → 检查更新」一键升级。</sub></p>
+        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-manual.zip">🗂️ 下载纯手动安装包（Manual.zip）</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">查看最新发行页</a></p>
+        <p><sub>🔄 已安装旧版的用户可直接在桌面助手「设置 → 模组更新与公告」查看更新内容并一键升级或回退版本。</sub></p>
       </td>
       <td>
-        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.2-win64.zip">📦 Download Full Package (Recommended · Win64.zip)</a></strong><br>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-win64.zip">📦 Download Full Package (Recommended · Win64.zip)</a></strong><br>
         Includes the bilingual Desktop Assistant + In-Game Mod + User Guide.</p>
-        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.2-manual.zip">🗂️ Download Manual Archive (Manual.zip)</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">Latest Release Page</a></p>
-        <p><sub>🔄 Already installed? Click <strong>Settings → Check for updates</strong> in the assistant to update directly from GitHub.</sub></p>
+        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-manual.zip">🗂️ Download Manual Archive (Manual.zip)</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">Latest Release Page</a></p>
+        <p><sub>🔄 Already installed? Open <strong>Settings → Mod updates &amp; bulletin</strong> in the assistant to view release notes, update, or roll back versions.</sub></p>
       </td>
     </tr>
   </tbody>
@@ -47,8 +47,9 @@
   - **友方助战**：最多 **6 名**图鉴同伴同时在场，各自可独立切换“参战 / 只跟随”或单独解散；
   - **召唤为敌人**：在面前生成原版敌对 AI，随时随地自由对战练刀；
   - **野生原生**：保留原版阵营与行为逻辑（敌对与野生合计最多 **12 名**共存），支持一键清理。
+- **外观模组兼容与红莲摘帽开关**：同伴与图鉴单位直接采用游戏内角色资源，外部服装/模型替换模组会自动跟随生效；红莲额外内置 **「摘下斗笠」** 实时开关（默认关闭以保留外部模组原貌，开启后隐藏斗笠与毛领并保留完整长发）与 **「刷新同伴外观」** 按钮。
 - **全按键自定义与双语桌面助手**：11 项键盘快捷键与手柄组合键均可自由录制或单独解绑；支持游戏内顶部操作提示浮窗、持续回血、复活倒计时及伤害 / 承伤倍率调节。
-- **内置官方仓库更新系统**：桌面助手直连本仓库 GitHub Releases，支持 SHA-256 校验的一键在线更新、自动备份与一键回退，零存档污染。
+- **更新公告与整包多版本回退**：桌面助手内置镜像加速与 GitHub Releases 双通道更新检测，提供中英双语更新公告预览与历史版本一键切换/回退（桌面助手与游戏内模组同步切换至所选版本号，零存档污染）。
 
 ### 运行环境
 
@@ -58,11 +59,11 @@
 
 ### 三步快速安装
 
-1. 点击上方下载 **`StellarCompanions-2.3.2-win64.zip`** 并解压到任意文件夹。
+1. 点击上方下载 **`StellarCompanions-2.3.3-win64.zip`** 并解压到任意文件夹。
 2. 运行 **`StellarBladeCompanions.exe`**，在 **「设置」** 页确认游戏目录后点击 **「安装」**。
 3. 启动游戏并读档进入场景即可使用（保持桌面助手在后台运行可实时调整参数并显示游戏内提示）。
 
-> **手动安装**：下载 `StellarCompanions-2.3.2-manual.zip`，将其中的 `StellarCompanions` 文件夹解压至 `游戏目录\SB\Binaries\Win64\ue4ss\Mods\`，并在同目录 `mods.txt` 中添加一行 `StellarCompanions : 1`。详细说明请参阅 [使用说明](docs/使用说明.md)。
+> **手动安装**：下载 `StellarCompanions-2.3.3-manual.zip`，将其中的 `StellarCompanions` 文件夹解压至 `游戏目录\SB\Binaries\Win64\ue4ss\Mods\`，并在同目录 `mods.txt` 中添加一行 `StellarCompanions : 1`。详细说明请参阅 [使用说明](docs/使用说明.md)。
 
 ### 默认快捷键
 
@@ -96,8 +97,9 @@
   - **Friendly Ally**: Keep up to **6 concurrent Codex allies** following EVE, each with individual Fight / Follow-only and Dismiss controls;
   - **Hostile Enemy**: Spawn any Boss or monster in front of EVE with full hostile AI for on-demand combat practice;
   - **Wild Native**: Spawn units with their untouched vanilla faction and AI (up to **12 concurrent Enemy / Wild spawns**), with one-click cleanup.
+- **Outfit Mod Compatibility & Scarlet Hat Toggle**: Summoned companions automatically inherit external character/outfit replacer mods, include a **Refresh companion appearance** button for dynamic mid-session outfit swaps, and feature a built-in **Hide bamboo hat** live toggle for Scarlet (off by default, preserving full hair when enabled).
 - **Full Keyboard & Controller Customization**: Record or clear bindings for all 11 actions (keyboard keys and controller modifier combos), customize regen, revival delay, enemy targeting, and damage/defense multipliers, with optional in-game HUD toast notices.
-- **Built-In GitHub Auto-Update & Rollback**: Directly connected to this repository's [GitHub Releases](https://github.com/LingYi-Liang/StellarBladeCompanions/releases) with SHA-256 verification, automatic backup of your previous version, and safe one-click rollback.
+- **Release Bulletins & Full-Package Version Rollback**: Connected to mirror-accelerated feeds and [GitHub Releases](https://github.com/LingYi-Liang/StellarBladeCompanions/releases) with SHA-256 verification, bilingual in-app release announcements, and one-click multi-version rollback that switches both the assistant and in-game mod together.
 
 ### Requirements
 
@@ -107,11 +109,11 @@
 
 ### Quick Installation
 
-1. Download **`StellarCompanions-2.3.2-win64.zip`** from the download box at the top of this page and extract it anywhere.
+1. Download **`StellarCompanions-2.3.3-win64.zip`** from the download box at the top of this page and extract it anywhere.
 2. Launch **`StellarBladeCompanions.exe`**, verify your game folder on the **Settings** tab, and click **Install**.
 3. Start *Stellar Blade* and load into any save—keep the assistant open if you want live tuning or in-game hotkey notices.
 
-> **Manual Installation**: Extract `StellarCompanions` from `StellarCompanions-2.3.2-manual.zip` into `<Game Folder>\SB\Binaries\Win64\ue4ss\Mods\` and add `StellarCompanions : 1` to `mods.txt` in that same `Mods` folder.
+> **Manual Installation**: Extract `StellarCompanions` from `StellarCompanions-2.3.3-manual.zip` into `<Game Folder>\SB\Binaries\Win64\ue4ss\Mods\` and add `StellarCompanions : 1` to `mods.txt` in that same `Mods` folder.
 
 ### Default Hotkeys
 
@@ -132,7 +134,7 @@ Requires Python 3.10+, .NET Framework 4.8 (`csc.exe` included with Windows), `te
 
 ```bash
 python tools/run_tests.py                                      # Run offline unit tests
-python tools/build.py --version 2.3.2 --sdk <WebView2 .nupkg>  # Build release archives into dist/
+python tools/build.py --version 2.3.3 --sdk <WebView2 .nupkg>  # Build release archives into dist/
 ```
 
 | Folder / 目录 | Contents / 说明 |

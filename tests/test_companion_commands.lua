@@ -1337,4 +1337,128 @@ do
     assert(f.manager.entries.guest.actor ~= nil and f.manager.entries.guest.actor ~= mannActor)
 end
 
+-- Scarlet bamboo hat toggle (Hongryeon_03 + fur slots via ShowMaterialSection with SectionIndex = -1,
+-- material-name fallback, live config toggle, pool restoration before destroy) and refresh_appearance.
+do
+    local f = fixture()
+    local sectionCalls = {}
+    local slotMap = {
+        Hongryeon_01 = 0,
+        CH_P_EVE_Hongryeon_01_02 = 1,
+        Basebody = 2,
+        fur = 3,
+        Hongryeon_03 = 4,
+        HR = 5,
+    }
+    local function attachScarletMesh(actor, useMaterialFallback)
+        actor.Mesh = valid{
+            GetNumLODs = function() return 3 end,
+            GetMaterialIndex = function(_, slotFName)
+                if useMaterialFallback then return -1 end
+                return slotMap[slotFName:ToString()] or -1
+            end,
+            GetNumMaterials = function() return 6 end,
+            GetMaterial = function(_, idx)
+                local names = {
+                    [0] = "MI_CH_M_NA_961_01",
+                    [1] = "MI_CH_M_NA_961_02",
+                    [2] = "MI_CH_M_NA_961_Body",
+                    [3] = "MI_CH_M_NA_961_Fur",
+                    [4] = "MI_CH_M_NA_961_03",
+                    [5] = "MI_CH_M_NA_961_Hair",
+                }
+                return valid{GetFName = function() return fname(names[idx]) end}
+            end,
+            ShowMaterialSection = function(_, matIdx, secIdx, show, lod)
+                sectionCalls[#sectionCalls + 1] = {actor = actor, mat = matIdx, sec = secIdx, show = show, lod = lod}
+            end,
+        }
+        local baseDestroy = actor.K2_DestroyActor
+        actor.K2_DestroyActor = function(self)
+            -- Before Scarlet returns to the engine character pool, any hidden hat sections must be restored.
+            if #sectionCalls > 0 then
+                local lastShow = {}
+                for _, call in ipairs(sectionCalls) do
+                    if call.actor == self then
+                        lastShow[call.mat .. ":" .. call.lod] = call.show
+                    end
+                end
+                for key, shown in pairs(lastShow) do
+                    assert(shown == true, "Scarlet hat slot " .. key .. " must be restored before pool return")
+                end
+            end
+            return baseDestroy(self)
+        end
+    end
+
+    local scarletSpawnCount = 0
+    f.request = function(id, point, _, def)
+        if id == "scarlet" then
+            scarletSpawnCount = scarletSpawnCount + 1
+            local actor = f:add("scarlet", point, {form = def.form})
+            attachScarletMesh(actor, scarletSpawnCount >= 2)
+            return
+        end
+        f:add(def.id == "guest" and def.characterRow or def.id, point, {form = def.form})
+    end
+
+    -- Default hide_hat = false leaves external outfit/hat-replacer mods completely untouched (zero calls).
+    f:tick(0)
+    local sumScarlet = f:issue("summon", {id = "scarlet"})
+    f:tick(10)
+    f:tick(420)
+    expect(true, "ok", sumScarlet())
+    local firstScarlet = f.manager.entries.scarlet.actor
+    assert(#sectionCalls == 0, "default hide_hat=false must not touch mesh sections")
+
+    -- Live toggle hide_hat = true hides only Hongryeon_03 (4) and fur (3) across LOD 0..2 with SectionIndex = -1.
+    f.manager:configure(Config.parse('{"companions":{"scarlet":{"hide_hat":true}}}'))
+    assert(#sectionCalls == 6)
+    for _, call in ipairs(sectionCalls) do
+        assert((call.mat == 4 or call.mat == 3) and call.sec == -1 and call.show == false and call.lod >= 0 and call.lod <= 2)
+    end
+
+    -- Live toggle hide_hat = false immediately shows both slots again.
+    f.manager:configure(Config.parse('{"companions":{"scarlet":{"hide_hat":false}}}'))
+    assert(#sectionCalls == 12)
+    for i = 7, 12 do
+        assert(sectionCalls[i].show == true and sectionCalls[i].sec == -1)
+    end
+
+    -- Turn hide_hat = true back on, place Scarlet on Hold, summon a friendly guest, and run refresh_appearance.
+    f.manager:configure(Config.parse('{"companions":{"scarlet":{"hide_hat":true}}}'))
+    local holdScarlet = f:issue("hold", {id = "scarlet"})
+    f:tick(430)
+    assert(expect(true, "ok", holdScarlet()).holding == true)
+
+    local sumGuest = f:issue("summon_guest", {row = "N_Adam"})
+    f:tick(440)
+    f:tick(860)
+    expect(true, "ok", sumGuest())
+    local firstGuest = f.manager.entries.guest.actor
+
+    -- Refresh Scarlet alone: old actor restores hat sections before pool return; new actor spawns via material-name fallback and preserves Hold + hide_hat.
+    local refreshOne = f:issue("refresh_appearance", {id = "scarlet"})
+    f:tick(870)
+    f:tick(900)
+    f:tick(1350)
+    local refreshedOne = expect(true, "ok", refreshOne())
+    assert(refreshedOne.refreshed == 1 and firstScarlet.destroyed)
+    local secondScarlet = f.manager.entries.scarlet.actor
+    assert(secondScarlet ~= nil and secondScarlet ~= firstScarlet and f.manager.entries.scarlet.holding == true)
+    local secondCalls = 0
+    for _, call in ipairs(sectionCalls) do
+        if call.actor == secondScarlet and call.show == false then secondCalls = secondCalls + 1 end
+    end
+    assert(secondCalls == 6, "material-name fallback must hide both hat slots across all 3 LODs")
+
+    -- Refresh all active allies (Scarlet + friendly Codex guest).
+    local refreshAll = f:issue("refresh_appearance", {})
+    for step = 1400, 2600, 100 do f:tick(step) end
+    local refreshedAll = expect(true, "ok", refreshAll())
+    assert(refreshedAll.refreshed == 2 and secondScarlet.destroyed and firstGuest.destroyed)
+    assert(f.manager.entries.scarlet.actor ~= secondScarlet and f.manager.entries.scarlet.holding == true)
+    assert(f.manager.entries.guest.actor ~= nil and f.manager.entries.guest.actor ~= firstGuest)
+end
+
 print("companion commands ok")

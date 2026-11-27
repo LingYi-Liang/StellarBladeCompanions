@@ -799,6 +799,66 @@ function Actor.destroy(object)
     return ok and result ~= false
 end
 
+-- CH_M_NA_961.uasset (build 26123051) isolates Boss Scarlet's bamboo hat and fur trim into
+-- dedicated material slots (slot names "Hongryeon_03" -> MI_CH_M_NA_961_03, "fur" -> MI_CH_M_NA_961_Fur)
+-- separate from her full hair rig ("HR" -> MI_CH_M_NA_961_Hair). Default off; live appearance awaits in-game check.
+local SCARLET_HAT_SLOTS = {"Hongryeon_03", "fur", "MI_CH_M_NA_961_03", "MI_CH_M_NA_961_Fur"}
+local SCARLET_HAT_MATERIALS = {MI_CH_M_NA_961_03 = true, MI_CH_M_NA_961_Fur = true}
+
+function Actor.setScarletHatHidden(object, hidden, env, state)
+    local hide = hidden == true
+    if not hide and (not state or not state.hidden) then return true end
+    local mesh = Actor.get(object, "Mesh") or Actor.call(object, "GetSBSkeletalMeshComponent", 0)
+    if not Actor.valid(mesh) then return true, "mesh_unavailable" end
+    local slots = state and state.slots
+    if not slots then
+        slots = {}
+        local seen = {}
+        if env and type(env.FName) == "function" then
+            for _, slotName in ipairs(SCARLET_HAT_SLOTS) do
+                local ok, fname = pcall(env.FName, slotName)
+                local idx = ok and fname and Actor.call(mesh, "GetMaterialIndex", fname)
+                if type(idx) == "number" and idx >= 0 and not seen[idx] then
+                    seen[idx] = true
+                    slots[#slots + 1] = idx
+                end
+            end
+        end
+        if #slots == 0 then
+            local count = Actor.call(mesh, "GetNumMaterials")
+            if type(count) == "number" and count > 0 and count <= 32 then
+                for idx = 0, count - 1 do
+                    local mat = Actor.call(mesh, "GetMaterial", idx)
+                    local matName = mat and Actor.call(mat, "GetFName")
+                    if type(matName) ~= "string" and matName ~= nil then
+                        local ok, text = pcall(invoke, matName, "ToString")
+                        matName = ok and text or nil
+                    end
+                    if type(matName) == "string" and SCARLET_HAT_MATERIALS[matName] and not seen[idx] then
+                        seen[idx] = true
+                        slots[#slots + 1] = idx
+                    end
+                end
+            end
+        end
+        if state then state.slots = slots end
+    end
+    if #slots == 0 then
+        if state then state.hidden = false end
+        return true, "hat_slots_absent"
+    end
+    local lods = Actor.call(mesh, "GetNumLODs")
+    if type(lods) ~= "number" or lods < 1 then lods = 1 elseif lods > 8 then lods = 8 end
+    for _, matIdx in ipairs(slots) do
+        for lod = 0, lods - 1 do
+            -- Pass SectionIndex = -1 so LODMaterialMap on lower LODs never overwrites MaterialID.
+            Actor.invoke(mesh, "ShowMaterialSection", matIdx, -1, not hide, lod)
+        end
+    end
+    if state then state.hidden = hide end
+    return true
+end
+
 function Actor.visibility(object, hidden)
     local called, result = Actor.invoke(object, "SetActorHiddenInGame", hidden)
     local collisionCalled, collisionResult = Actor.invoke(object, "SetActorEnableCollision", not hidden, false)

@@ -63,7 +63,7 @@ namespace StellarBladeCompanions
         static readonly HashSet<string> LongCommands = new HashSet<string>(StringComparer.Ordinal)
         {
             "summon", "summon_all", "summon_guest", "summon_last_codex", "recall_all", "dismiss_all",
-            "clear_codex", "dismiss_guest", "set_guest_combat"
+            "clear_codex", "dismiss_guest", "set_guest_combat", "refresh_appearance"
         };
         static readonly Regex SessionId = new Regex(@"\A[0-9a-fA-F]{16}\z");
         static readonly Regex ResultCode = new Regex(@"\A[a-z][a-z0-9_]{0,63}\z");
@@ -336,6 +336,11 @@ namespace StellarBladeCompanions
                 arguments = new Dictionary<string, object>();
             }
             if (NoArguments.Contains(cmd)) return arguments.Count == 0;
+            if (cmd == "refresh_appearance")
+            {
+                if (arguments.Count == 0) return true;
+                return arguments.Count == 1 && RuntimeConfig.IsCompanion(Value(arguments, "id") as string);
+            }
             if (cmd == "summon_guest")
             {
                 if (!guestRows.Contains(Value(arguments, "row") as string)) return false;

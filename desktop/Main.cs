@@ -1,6 +1,7 @@
 ﻿// WinForms/WebView2 entry point. Only the packaged page can call the versioned host API.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.IO;
@@ -423,7 +424,7 @@ namespace StellarBladeCompanions
 
         bool BundledUpdateAvailable()
         {
-            return installedVersion != null && PackageStamp.ParseVersion(version) > PackageStamp.ParseVersion(installedVersion);
+            return installedVersion != null && PackageStamp.CompareVersions(version, installedVersion) > 0;
         }
 
         IntPtr ForegroundGame() { return NoticeWindow.ForegroundGame(gameProcesses); }
@@ -446,7 +447,9 @@ namespace StellarBladeCompanions
                 {
                     gamePath = game == null ? "" : game.Root,
                     gameFound = game != null, ue4ss = loaderFound, installed, installedVersion,
-                    packageVersion = version, rollbackAvailable = rollbackVersion != null, rollbackVersion,
+                    packageVersion = version, isBeta = PackageStamp.IsBeta(version),
+                    localVersions = VersionArchive.ListLocalVersions(appFolder, dataFolder),
+                    rollbackAvailable = rollbackVersion != null, rollbackVersion,
                     updateConfigured = updates.Configured, bundledUpdateAvailable = BundledUpdateAvailable(),
                     gameRunning, language = preferences.language, installBusy,
                 },
@@ -537,6 +540,10 @@ namespace StellarBladeCompanions
                     }
                 case "setGamePath":
                     return SetGame(Field(message, "path") as string);
+                case "checkUpdate":
+                    return await CheckUpdatesAsync();
+                case "applyVersion":
+                    return await ApplyVersionAsync(Field(message, "version") as string);
                 case "install":
                 case "uninstall":
                 case "update":
@@ -602,6 +609,134 @@ namespace StellarBladeCompanions
             finally { configBusy = false; }
         }
 
+        async Task<RuntimeResult> CheckUpdatesAsync()
+        {
+            if (installBusy) return Result(false, "busy");
+            var localVersions = VersionArchive.ListLocalVersions(appFolder, dataFolder);
+            if (!updates.Configured)
+            {
+                return Result(true, "ok", new
+                {
+                    currentVersion = version,
+                    isBeta = PackageStamp.IsBeta(version),
+                    latest = !BundledUpdateAvailable(),
+                    localVersions,
+                });
+            }
+            try
+            {
+                var offer = await updates.Check(true);
+                string baseline = installedVersion ?? version;
+                bool newerThanApp = PackageStamp.CompareVersions(offer.version, version) > 0;
+                bool newerThanInstalled = PackageStamp.CompareVersions(offer.version, baseline) > 0;
+                return Result(true, "ok", new
+                {
+                    currentVersion = version,
+                    installedVersion,
+                    isBeta = PackageStamp.IsBeta(version),
+                    latest = !newerThanApp && !newerThanInstalled && !BundledUpdateAvailable(),
+                    newerThanApp,
+                    offer = new
+                    {
+                        offer.version, offer.date, offer.size, offer.packageKind, offer.notes,
+                    },
+                    localVersions,
+                });
+            }
+            catch (Exception error)
+            {
+                diagnostic = error.Message;
+                Push();
+                return Result(false, "update_failed", new { localVersions });
+            }
+        }
+
+        async Task<RuntimeResult> ApplyVersionAsync(string targetVersion)
+        {
+            if (installBusy || configBusy) return Result(false, "busy");
+            if (String.IsNullOrWhiteSpace(targetVersion)) return Result(false, "invalid_request");
+            try { targetVersion = PackageStamp.NormalizeVersion(targetVersion.Trim()); }
+            catch (InvalidDataException) { return Result(false, "invalid_request"); }
+            if (game != null && (game.Processes().Count != 0 || (bridge != null && bridge.State.connected)))
+                return Result(false, "game_running");
+
+            var targetGame = game != null && game.LoaderRoot != null ? game : null;
+            installBusy = true;
+            diagnostic = null;
+            string stagingRoot = Path.Combine(dataFolder, "updates", "staging-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                ReleaseBridge();
+                Push();
+                var local = await Task.Run(() => VersionArchive.FindLocal(appFolder, dataFolder, targetVersion));
+                UpdateOffer remoteOffer = null;
+                byte[] downloadedBytes = null;
+                if (local == null)
+                {
+                    if (!updates.Configured) return Result(false, "update_unconfigured");
+                    remoteOffer = await updates.FindVersionOffer(targetVersion);
+                    downloadedBytes = await updates.Fetch(remoteOffer);
+                }
+
+                if (local == null && remoteOffer != null && remoteOffer.packageKind != "app")
+                {
+                    if (targetGame == null) return Result(false, targetGame == null && game == null ? "game_missing" : "ue4ss_missing");
+                    await Task.Run(() => Installer.InstallDownload(targetGame, downloadedBytes, targetVersion, true));
+                    return Result(true, "updated", new { version = targetVersion, restarted = false });
+                }
+
+                string launchFolder = null;
+                await Task.Run(() =>
+                {
+                    VersionArchive.ArchiveCurrent(appFolder, dataFolder);
+                    string bundleRoot = local != null
+                        ? local.Root
+                        : VersionArchive.UnpackFullArchive(downloadedBytes, stagingRoot, targetVersion);
+                    string modPayload = Path.Combine(bundleRoot, "mod", Game.ModName);
+                    if (targetGame != null && Directory.Exists(modPayload))
+                        Installer.InstallBundled(targetGame, modPayload, targetVersion, true);
+
+                    string currentRoot = Path.GetFullPath(appFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (local != null && local.IsSibling)
+                    {
+                        VersionArchive.TryUpdateDesktopShortcut(Application.ExecutablePath, local.Root);
+                        launchFolder = local.Root;
+                    }
+                    else
+                    {
+                        AppSwap.Apply(bundleRoot, currentRoot);
+                        launchFolder = currentRoot;
+                    }
+                });
+
+                if (launchFolder != null && (!String.Equals(targetVersion, version, StringComparison.Ordinal) ||
+                    !String.Equals(launchFolder, Path.GetFullPath(appFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), StringComparison.OrdinalIgnoreCase)))
+                {
+                    MainProgram.ScheduleRelaunch(launchFolder);
+                    BeginInvoke((Action)Close);
+                    return Result(true, "restarting", new { version = targetVersion, restarted = true });
+                }
+                return Result(true, "updated", new { version = targetVersion, restarted = false });
+            }
+            catch (Exception error)
+            {
+                diagnostic = error.Message;
+                return Result(false, "update_failed");
+            }
+            finally
+            {
+                if (Directory.Exists(stagingRoot))
+                    try { Directory.Delete(stagingRoot, true); } catch (Exception) { }
+                string detail = diagnostic;
+                installBusy = false;
+                if (!closing && !IsDisposed)
+                {
+                    RefreshInstallState(true);
+                    if (detail != null) { diagnostic = detail; Push(); }
+                }
+            }
+        }
+
         async Task<RuntimeResult> ChangeInstallation(string operation)
         {
             if (installBusy || configBusy) return Result(false, "busy");
@@ -611,6 +746,22 @@ namespace StellarBladeCompanions
             if (operation == "rollback" && rollbackVersion == null) return Result(false, "rollback_unavailable");
             if (operation == "install" && !Directory.Exists(payload)) return Result(false, "package_missing");
             if (operation == "update" && !updates.Configured && !BundledUpdateAvailable()) return Result(false, "update_unconfigured");
+            if (operation == "update" && updates.Configured)
+            {
+                UpdateOffer fullOffer = null;
+                try { fullOffer = await updates.Check(true); }
+                catch (System.Net.Http.HttpRequestException) { if (!BundledUpdateAvailable()) return Result(false, "update_failed"); }
+                catch (TaskCanceledException) { if (!BundledUpdateAvailable()) return Result(false, "update_failed"); }
+                catch (Exception error)
+                {
+                    if (!BundledUpdateAvailable()) { diagnostic = error.Message; Push(); return Result(false, "update_failed"); }
+                }
+                if (fullOffer != null && fullOffer.packageKind == "app" &&
+                    PackageStamp.CompareVersions(fullOffer.version, version) > 0)
+                {
+                    return await ApplyVersionAsync(fullOffer.version);
+                }
+            }
             var target = game;
             installBusy = true;
             diagnostic = null;
@@ -624,12 +775,12 @@ namespace StellarBladeCompanions
                     if (updates.Configured)
                     {
                         UpdateOffer offer = null;
-                        try { offer = await updates.Check(); }
+                        try { offer = await updates.Check(false); }
                         catch (System.Net.Http.HttpRequestException) { if (!BundledUpdateAvailable()) throw; }
                         catch (TaskCanceledException) { if (!BundledUpdateAvailable()) throw; }
-                        if (offer != null && installedVersion != null && PackageStamp.ParseVersion(offer.version) <= PackageStamp.ParseVersion(installedVersion)
+                        if (offer != null && installedVersion != null && PackageStamp.CompareVersions(offer.version, installedVersion) <= 0
                             && !BundledUpdateAvailable()) return Result(true, "up_to_date");
-                        if (offer != null && (!BundledUpdateAvailable() || PackageStamp.ParseVersion(offer.version) >= PackageStamp.ParseVersion(version)))
+                        if (offer != null && (!BundledUpdateAvailable() || PackageStamp.CompareVersions(offer.version, version) >= 0))
                         {
                             var bytes = await updates.Fetch(offer);
                             await Task.Run(() => Installer.InstallDownload(target, bytes, offer.version));
@@ -707,9 +858,22 @@ namespace StellarBladeCompanions
 
     static class MainProgram
     {
-        [STAThread]
-        static void Main()
+        static string pendingRelaunchFolder;
+
+        internal static void ScheduleRelaunch(string targetFolder)
         {
+            pendingRelaunchFolder = targetFolder;
+        }
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            int oldPid;
+            if (args != null && args.Length >= 2 && args[0] == "--wait-for" && Int32.TryParse(args[1], out oldPid))
+            {
+                try { using (var old = Process.GetProcessById(oldPid)) old.WaitForExit(30000); }
+                catch (ArgumentException) { }
+            }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var dataFolder = Environment.GetEnvironmentVariable("STELLAR_COMPANIONS_DATA_DIR");
@@ -725,7 +889,12 @@ namespace StellarBladeCompanions
                         WindowChrome.ActivateExistingInstance();
                         return;
                     }
+                    AppSwap.Cleanup(AppDomain.CurrentDomain.BaseDirectory);
                     Application.Run(new Window(dataFolder));
+                }
+                if (!String.IsNullOrEmpty(pendingRelaunchFolder))
+                {
+                    VersionArchive.LaunchReplacement(pendingRelaunchFolder, Process.GetCurrentProcess().Id);
                 }
             }
             catch (Exception)

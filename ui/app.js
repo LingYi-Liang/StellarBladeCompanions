@@ -120,20 +120,32 @@
       (!Array.isArray(commands) || commands.includes(cmd));
   }
 
+  function parseSemver(value) {
+    if (typeof value !== "string") return null;
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:-beta-([1-9]\d*))?$/.exec(value.trim());
+    if (!match) return null;
+    return {parts: [Number(match[1]), Number(match[2]), Number(match[3])], beta: match[4] ? Number(match[4]) : 0};
+  }
+
   function olderBuild(actual, expected) {
-    if (typeof actual !== "string" || typeof expected !== "string") return false;
-    const a = actual.split(".").map(Number);
-    const b = expected.split(".").map(Number);
-    if (a.length !== 3 || b.length !== 3 || a.some(Number.isNaN) || b.some(Number.isNaN)) return false;
+    const a = parseSemver(actual);
+    const b = parseSemver(expected);
+    if (!a || !b) return false;
     for (let i = 0; i < 3; i++) {
-      if (a[i] !== b[i]) return a[i] < b[i];
+      if (a.parts[i] !== b.parts[i]) return a.parts[i] < b.parts[i];
     }
-    return false;
+    if (a.beta === b.beta) return false;
+    if (a.beta === 0) return false;
+    if (b.beta === 0) return true;
+    return a.beta < b.beta;
   }
 
   function render() {
     updateBody();
-    $("#brand-sub").textContent = t("SQUAD LINK · 剑星同伴", "SQUAD LINK");
+    const pkgVer = snapshot.settings?.packageVersion;
+    const betaTag = typeof pkgVer === "string" && pkgVer.includes("-beta-") ? " · BETA" : "";
+    const verLabel = pkgVer ? ` · v${pkgVer}${betaTag}` : "";
+    $("#brand-sub").textContent = t(`SQUAD LINK${verLabel} · 剑星同伴`, `SQUAD LINK${verLabel}`);
     $(".tabs").setAttribute("aria-label", t("页面", "Pages"));
     const labels = [t("小队", "Squad"), t("图鉴", "Codex"), t("热键", "Hotkeys"), t("设置", "Settings")];
     tabs.forEach((button, index) => {
@@ -169,7 +181,7 @@
     if (!auxiliary.hidden) auxiliary.setAttribute("aria-labelledby", `tab-${page}`);
     squad.render();
     codex.render(page === "codex");
-    window.SCPages?.render(page, {t, config, snapshot, saveConfig, request, setLanguage, notify});
+    window.SCPages?.render(page, {t, config, snapshot, saveConfig, request, command, canCommand, setLanguage, notify});
   }
 
   function receive(event) {
@@ -231,7 +243,7 @@
   // The host waits up to 15 s for summons and squad-wide commands, 3 s for the rest.
   const longCommands = new Set([
     "summon", "summon_all", "summon_guest", "summon_last_codex", "recall_all", "dismiss_all",
-    "clear_codex", "dismiss_guest", "set_guest_combat",
+    "clear_codex", "dismiss_guest", "set_guest_combat", "refresh_appearance",
   ]);
 
   function command(cmd, args, options) {
