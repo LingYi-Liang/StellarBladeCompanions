@@ -27,16 +27,16 @@ local Roster = {
                 combat = {
                     approach = 180,
                     groups = {
-                        {range = 340, weight = 55, skills = {
+                        {range = 480, weight = 55, skills = {
                             "N_TachyNPC_LightAttack01", "N_TachyNPC_LightAttack02",
                             "N_TachyNPC_LightAttack03", "N_TachyNPC_LightAttack04",
                         }},
-                        {range = 340, weight = 45, skills = {
+                        {range = 480, weight = 45, skills = {
                             "N_TachyNPC_StrongAttack01", "N_TachyNPC_StrongAttack02", "N_TachyNPC_StrongAttack03",
                         }},
                     },
                     dash = {
-                        skill = "N_TachyNPC_SlashChain", min_range = 340, max_range = 800,
+                        skill = "N_TachyNPC_SlashChain", min_range = 480, max_range = 900,
                         cooldown = 5, first_delay = 0.5,
                     },
                 },
@@ -61,13 +61,13 @@ local Roster = {
                 combat = {
                     approach = 200,
                     groups = {
-                        {range = 380, weight = 35, skills = {"M_Tachy_ComboAttack"}},
-                        {range = 380, weight = 25, skills = {"M_Tachy_StrongSlash", "M_Tachy_StrongSlash_2"}},
-                        {range = 380, weight = 20, skills = {"M_Tachy_SwingRushChain"}},
-                        {range = 380, weight = 20, skills = {"M_Tachy_ChainSpin"}},
+                        {range = 520, weight = 35, skills = {"M_Tachy_ComboAttack"}},
+                        {range = 520, weight = 25, skills = {"M_Tachy_StrongSlash", "M_Tachy_StrongSlash_2"}},
+                        {range = 520, weight = 20, skills = {"M_Tachy_SwingRushChain"}},
+                        {range = 520, weight = 20, skills = {"M_Tachy_ChainSpin"}},
                     },
                     dash = {
-                        skill = "M_Tachy_DashSlash", min_range = 380, max_range = 800,
+                        skill = "M_Tachy_DashSlash", min_range = 520, max_range = 900,
                         cooldown = 5, first_delay = 0.5,
                     },
                 },
@@ -100,13 +100,15 @@ local Roster = {
                 combat = {
                     approach = 200,
                     groups = {
-                        {range = 380, weight = 1, skills = {"M_Raven_SlashCombo"}},
-                        {range = 380, weight = 1, skills = {"M_Raven_SlashChainCombo"}},
-                        {range = 380, weight = 1, skills = {"M_Raven_BurstSpinCombo"}},
-                        {range = 380, weight = 1, skills = {"M_Raven_BurstAreaSlash"}},
+                        {range = 520, weight = 20, skills = {"M_Raven_SlashCombo"}},
+                        {range = 520, weight = 20, skills = {"M_Raven_SlashChainCombo"}},
+                        {range = 520, weight = 20, skills = {"M_Raven_BurstSpinCombo"}},
+                        {range = 520, weight = 15, skills = {"M_Raven_BurstAreaSlash"}},
+                        {range = 520, weight = 15, skills = {"M_Raven_MoveCombo"}},
+                        {range = 520, weight = 10, skills = {"M_Raven_SlashChain"}},
                     },
                     dash = {
-                        skill = "M_Raven_ChaseCombo", min_range = 380, max_range = 800,
+                        skill = "M_Raven_ChaseCombo", min_range = 520, max_range = 900,
                         cooldown = 5, first_delay = 0.5,
                     },
                 },
@@ -132,13 +134,13 @@ local Roster = {
                 combat = {
                     approach = 220,
                     groups = {
-                        {range = 400, weight = 30, skills = {"M_RavenBeast_SlashCombo"}},
-                        {range = 400, weight = 25, skills = {"M_RavenBeast_RushCombo"}},
-                        {range = 400, weight = 25, skills = {"M_RavenBeast_SwingChain"}},
-                        {range = 400, weight = 20, skills = {"M_RavenBeast_ColonyCombo"}},
+                        {range = 520, weight = 30, skills = {"M_RavenBeast_SlashCombo"}},
+                        {range = 520, weight = 25, skills = {"M_RavenBeast_RushCombo"}},
+                        {range = 520, weight = 25, skills = {"M_RavenBeast_SwingChain"}},
+                        {range = 520, weight = 20, skills = {"M_RavenBeast_ColonyCombo"}},
                     },
                     dash = {
-                        skill = "M_RavenBeast_Dash", min_range = 400, max_range = 800,
+                        skill = "M_RavenBeast_Dash", min_range = 520, max_range = 900,
                         cooldown = 5, first_delay = 0.5,
                     },
                 },
@@ -171,18 +173,24 @@ local Roster = {
                 combat = {
                     approach = 200,
                     groups = {
-                        {range = 380, weight = 1, skills = {"M_Scarlet_SwingCombo"}},
-                        {range = 380, weight = 1, skills = {"M_Scarlet_SwingTriple"}},
-                        {range = 380, weight = 1, skills = {"M_Scarlet_AreaCombo"}},
-                        {range = 380, weight = 1, skills = {"M_Scarlet_BlinkCombo"}},
+                        {range = 520, weight = 15, skills = {"M_Scarlet_SwingCombo"}},
+                        {range = 520, weight = 15, skills = {"M_Scarlet_SwingTriple"}},
+                        {range = 520, weight = 12, skills = {"M_Scarlet_AreaCombo"}},
+                        {range = 520, weight = 12, skills = {"M_Scarlet_BlinkCombo"}},
+                        {range = 520, weight = 10, skills = {"M_Scarlet_AreaSlash"}},
+                        {range = 520, weight = 10, skills = {"M_Scarlet_BlinkCut"}},
+                        {range = 520, weight = 8, skills = {"M_Scarlet_AirDashCut"}},
+                        {range = 520, weight = 6, skills = {"M_Scarlet_JumpStampSlash"}},
+                        {range = 520, weight = 6, skills = {"M_Scarlet_KickStamp"}},
+                        {range = 520, weight = 6, skills = {"M_Scarlet_Stinger"}},
                     },
                     dash = {
-                        skill = "M_Scarlet_SwingApproach", min_range = 380, max_range = 800,
+                        skill = "M_Scarlet_SwingApproach", min_range = 520, max_range = 900,
                         cooldown = 4, first_delay = 0.5,
                     },
                 },
-                runSpeed = 600,
-                catchSpeed = 820,
+                runSpeed = 660,
+                catchSpeed = 980,
             },
         },
     },

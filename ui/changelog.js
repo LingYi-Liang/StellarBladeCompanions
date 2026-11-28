@@ -1,6 +1,39 @@
 // Structured bilingual release bulletins and version history (newest first).
 window.SCChangelog = [
   {
+    version: "2.3.5",
+    date: "2026-11-28T20:58:00+08:00",
+    canSwitch: true,
+    notes: {
+      zh: [
+        "首领防投技与残血处决保护、手柄全部召唤防崩溃、阵营即时生效及红莲跟随优化",
+        "新增内容",
+        "「设置 → 小队偏好」新增「禁用同伴投技」开关（默认开启）：屏蔽渡鸦、红莲等首领同伴的处决与投技动作，彻底解决三人围攻时敌方首领被卡住定身的问题，同时补全两人全套无投技高伤连招。",
+        "体验调整",
+        "提升红莲常速与冲刺追赶速度，使其在伊芙长距离冲刺赶路时稳定跟上不再掉队；单人或双人随行时自动紧凑编队间距，缩短红莲起步等待距离。",
+        "问题修复",
+        "修复使用手柄「全部召唤」组合键时引发游戏崩溃的问题，同时兼容手柄扳机键（LT / RT）组合输入。",
+        "修复首领挑战（如荒漠潜行者）中首领濒死阶段被同伴连击打断处决准备、导致残血锁血不死的问题：首领血量降至处决线（≤ 2.5%）时同伴会自动收手让出终结一击。",
+        "修复「同伴不会被攻击」阵营策略未生效的问题：切换该选项后会自动原地重刷已在场同伴并附加不可索敌保护，彻底避免同伴攻击敌人后被反击锁定。",
+        "修复战斗中敌人与同伴偶发原地站立不动的问题：交战期间恢复同伴对敌人的实体碰撞（保留与伊芙及队友穿透）防止重叠卡死移动，扩大对大型首领的近战判定半径，并清理阶段演出后的待机锁。",
+        "修复红莲在无近敌时滞留警戒慢走的问题，战后或破箱后转身赶路立即恢复贴身跟随。"
+      ],
+      en: [
+        "Boss grab & finisher protection, controller Summon All crash fix, live untargetable sync, and Scarlet follow tuning",
+        "What's new",
+        "Added Disable companion grab attacks in Settings → Squad preferences (on by default): prevents Boss companions from using synced grab finishers that freeze enemy Bosses while expanding their full grab-free combo repertoire.",
+        "Adjustments",
+        "Increased Scarlet's normal and sprint catch-up speeds so she keeps pace with sprinting EVE without falling behind, and dynamically compacted squad spacing when fewer companions are active.",
+        "Fixes",
+        "Fixed a game crash when using the controller Summon All hotkey, and added analog trigger (LT / RT) combo support.",
+        "Fixed Bosses (such as Desert Stalker in Boss Challenge) becoming unkillable at sliver HP when companions interrupted their finisher transition; companions now hold fire once a Boss drops to <= 2.5% HP.",
+        "Fixed Enemies ignore companions not taking effect: switching this option now reloads active companions in place immediately and applies untargetable protection so enemies never retaliate-lock onto companions.",
+        "Fixed enemies and companions occasionally standing still in combat: restored solid collision against enemies during fights (while keeping EVE/ally pass-through), widened melee combo reach for large Bosses, and cleared stale battle-off latches after phase transitions.",
+        "Fixed Scarlet staying in combat alert when no nearby enemies are engaged and resumed close following immediately when running on after attacks."
+      ]
+    }
+  },
+  {
     version: "2.3.4",
     date: "2026-11-28T06:40:00+08:00",
     canSwitch: true,

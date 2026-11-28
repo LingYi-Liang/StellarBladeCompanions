@@ -10,6 +10,8 @@ local defaults = Config.defaults()
 
 assert(defaults.default_stance == "retaliate" and defaults.restore_squad == false and defaults.sprint)
 assert(defaults.pass_through == true and Config.parse('{"pass_through":false}').pass_through == false)
+assert(defaults.disable_grabs == true and Config.parse('{"disable_grabs":false}').disable_grabs == false)
+assert(Config.parse('{"native_ai":true}').disable_grabs == true, "upgraded configs without disable_grabs default to grab protection on")
 assert(defaults.notices == true and Config.parse('{"notices":false}').notices == false)
 assert(defaults.tribe_mode == "npc" and not defaults.boss_speed_override and defaults.boss_speed == 500)
 assert(defaults.features.survival.revive and defaults.features.survival.revive_delay

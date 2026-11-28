@@ -46,8 +46,11 @@ function Config.defaults()
         restore_squad = false,
         -- On: companions and EVE never block each other.
         pass_through = true,
-        -- On: Boss squad forms use their vanilla Monster/Boss BehaviorTrees in combat when available.
+        -- On: Boss squad forms use their vanilla Monster/Boss BehaviorTrees in combat when available
+        -- and disable_grabs is explicitly turned off.
         native_ai = true,
+        -- On: Boss squad forms use audited grab-free combat trees so synced Boss grabs never freeze enemy Bosses.
+        disable_grabs = true,
         notices = true,
         sprint = true,
         tribe_mode = "npc",
@@ -215,7 +218,7 @@ local function parse(text, fromDisk)
         if not STANCES[overrides.default_stance] then return invalid("default_stance is invalid") end
         result.default_stance = overrides.default_stance
     end
-    for _, option in ipairs({"restore_squad", "pass_through", "native_ai", "notices", "sprint"}) do
+    for _, option in ipairs({"restore_squad", "pass_through", "native_ai", "disable_grabs", "notices", "sprint"}) do
         local value = overrides[option]
         if value ~= nil then
             if type(value) ~= "boolean" then return invalid(option .. " must be a boolean") end

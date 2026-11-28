@@ -1,6 +1,6 @@
 -- UE4SS entry point. Locate the deployment root and wire the game-thread phases.
 local BUILD_FLAVOR = "dev"
-local BUILD_VERSION = "2.3.4"
+local BUILD_VERSION = "2.3.5"
 
 for name in pairs(package.loaded) do
     if type(name) == "string" and name:sub(1, 3) == "sc_" then package.loaded[name] = nil end
@@ -140,7 +140,8 @@ local lastKeyPoll = -math.huge
 loop:frame(function(now)
     if now - lastKeyPoll < 0.015 then return end
     lastKeyPoll = now
-    keys:tick(now, ctx and ctx.controller, lastState == "playable" and not world.mapChanged)
+    keys:tick(now, ctx and ctx.controller,
+        lastState == "playable" and not world.mapChanged and companions.spawn == nil)
 end, {name = "keys"})
 world:watchMaps(loop)
 local started, reason = loop:start(100)

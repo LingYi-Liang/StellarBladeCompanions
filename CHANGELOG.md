@@ -1,5 +1,27 @@
 # 更新记录 / Changelog
 
+## 2.3.5（2026-11-28）
+
+### 中文
+
+- **新增「禁用同伴投技」开关（默认开启）**：「设置 → 小队偏好」新增「禁用同伴投技」开关，屏蔽渡鸦、红莲等首领同伴的处决与同步投技动作，彻底解决三人围攻时敌方首领被卡住定身的问题，并补全两人全套无投技高伤连招。
+- **首领濒死处决保护**：当首领血量降至处决线（`<= 2.5%`）时，同伴会自动收手让出终结一击，避免在首领挑战（如荒漠潜行者）或主线首领战中因持续连击打断处决准备而导致首领残血锁血不死。
+- **手柄「全部召唤」防崩溃与扳机键支持**：修复使用手柄「全部召唤」组合键时触发跨线程资源加载竞争导致游戏崩溃的问题，同时支持手柄左右扳机键（`LT` / `RT`）组合输入。
+- **修复「同伴不会被攻击」即时生效**：切换「同伴不会被攻击」后会自动原地重刷已在场同伴并附加不可索敌保护，使敌人即使受击也不会反击锁定同伴；切回默认策略时同步解除。
+- **修复战斗中敌我原地站立不动**：交战期间恢复同伴对敌人的实体碰撞（全程保留与伊芙及队友的顺滑穿透），防止冲入敌人身体内部导致双方移动卡死；扩大近战连招判定距离以适配大型首领体型，并修复转阶段后偶发掉回待机的问题。
+- **红莲跟随响应与冲刺追赶优化**：提升红莲常速与冲刺追赶速度，使其在伊芙长距离冲刺赶路时稳定跟上不再掉队；单人或双人随行时自动紧凑编队间距，战后或挥刀破箱后转身赶路立即恢复贴身跟随。
+
+### English
+
+- **Disable Companion Grab Attacks Toggle (On by Default)**: Added **Disable companion grab attacks** in **Settings → Squad preferences**, preventing Boss companions (Raven, Scarlet) from using synced grab finishers that freeze enemy Bosses during multi-companion fights while expanding their full grab-free combo repertoire.
+- **Boss Finisher Protection**: Companions automatically hold fire once a Boss drops to sliver HP (`<= 2.5%`), preventing continuous combo staggers from breaking finisher transitions and leaving Bosses (such as Desert Stalker in Boss Challenge) unkillable.
+- **Controller "Summon All" Crash Fix & Trigger Chords**: Fixed a game crash when pressing the controller **Summon All** hotkey caused by cross-thread asset loading contention, and added analog trigger (`LT` / `RT`) combo support.
+- **Live "Enemies Ignore Companions" Enforcement**: Switching **Enemies ignore companions** now reloads active companions in place immediately and applies untargetable protection so enemies never retaliate-lock onto companions.
+- **Combat Standstill Fixes**: Restored solid collision against enemies during combat (while keeping full walk-through pass-through with EVE and allies) to prevent capsule-overlap movement locks, widened melee combo reach for large Bosses, and cleared stale battle-off latches after phase transitions.
+- **Scarlet Follow & Sprint Catch-Up**: Increased Scarlet's normal and sprint catch-up speeds so she keeps pace with sprinting EVE, compacted squad spacing when fewer companions are active, and resumed close following immediately when moving on after attacks.
+
+---
+
 ## 2.3.4（2026-11-28）
 
 ### 中文

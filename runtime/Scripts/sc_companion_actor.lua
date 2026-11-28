@@ -121,7 +121,7 @@ local function characterPrimitives(actor, root)
     return list
 end
 
-function Actor.passThrough(object, other, on, state)
+function Actor.passThrough(object, other, on, state, combatSolid)
     local own = Actor.call(object, "K2_GetRootComponent")
     local flag = on == true
     if not flag and state and Actor.valid(own) then
@@ -130,7 +130,7 @@ function Actor.passThrough(object, other, on, state)
             for field, original in pairs(state.flags) do
                 pcall(function() object[field] = original end)
             end
-            state.flags = nil
+            state.flags, state.flagsApplied = nil, nil
         end
         if state.channel and state.channels then
             for i, comp in ipairs(ownParts) do
@@ -156,7 +156,6 @@ function Actor.passThrough(object, other, on, state)
     for i = 2, #ownParts do Actor.invoke(ownParts[i], "IgnoreActorWhenMoving", other, flag) end
     for i = 2, #theirParts do Actor.invoke(theirParts[i], "IgnoreActorWhenMoving", object, flag) end
     if flag then
-        local needWrite = not state or not state.applied or Actor.get(object, PASS_FLAGS[1]) ~= true
         if state and not state.flags then
             local saved = {}
             for _, field in ipairs(PASS_FLAGS) do
@@ -165,10 +164,26 @@ function Actor.passThrough(object, other, on, state)
             end
             state.flags = saved
         end
-        if needWrite then
-            for _, field in ipairs(PASS_FLAGS) do
-                pcall(function() object[field] = true end)
+        -- During combat, keep actor-specific EVE/peer ignores and EVE channel ignores on,
+        -- but restore global character collision flags so companions never phase inside enemy
+        -- capsules and wedge enemy movement (bStartPenetrating).
+        if combatSolid == true then
+            if state and state.flagsApplied and state.flags then
+                for field, original in pairs(state.flags) do
+                    pcall(function() object[field] = original end)
+                end
+                state.flagsApplied = false
             end
+        else
+            local needFlags = not state or not state.flagsApplied or Actor.get(object, PASS_FLAGS[1]) ~= true
+            if needFlags then
+                for _, field in ipairs(PASS_FLAGS) do
+                    pcall(function() object[field] = true end)
+                end
+                if state then state.flagsApplied = true end
+            end
+        end
+        if not state or not state.applied then
             local eveChannel = Actor.call(theirs, "GetCollisionObjectType")
             local ownChannel = Actor.call(own, "GetCollisionObjectType")
             if type(eveChannel) == "number" and type(ownChannel) == "number" and eveChannel ~= ownChannel and eveChannel > 2 then
@@ -447,11 +462,13 @@ end
 local LEASH_IDLE, LEASH_BATTLE = 1800, 3000
 
 function Actor:lockBarrier(entry, ctx, now, inBattle)
-    if now < (entry.nextLockCheck or 0) then return entry.lockBarrier, entry.hasValidLock == true end
-    entry.nextLockCheck = now + 0.5
     local actor = entry.actor
     local target = Actor.call(actor, "GetLockOnTargetCharacter")
     local key = address(target)
+    if key == entry.lockTarget and now < (entry.nextLockCheck or 0) then
+        return entry.lockBarrier, entry.hasValidLock == true
+    end
+    entry.nextLockCheck = now + 0.5
     if not key then
         if now >= (entry.barrierUntil or 0) then entry.lockBarrier = nil end
         entry.lockTarget, entry.obstructedAt, entry.hasValidLock = nil, nil, nil
@@ -465,6 +482,8 @@ function Actor:lockBarrier(entry, ctx, now, inBattle)
         reason = "world"
     elseif key == address(ctx.pawn) or key == address(actor) or Actor.taggedUid(target) then
         reason = "friendly"
+    elseif Actor.hidden(target) then
+        reason = "hidden"
     else
         local from = vector(Actor.call(actor, "GetActorBottomLocation"))
         local to = vector(Actor.call(target, "GetActorBottomLocation"))
@@ -627,15 +646,15 @@ end
 
 local function spawnWatcher(self, path)
     local watcher = self.spawnWatchers[path]
-    if not watcher then
+    if not watcher or watcher.unhooked then
         if type(self.env.NotifyOnNewObject) ~= "function" then return nil end
         -- NotifyOnNewObject is a void native hook that ignores unloaded Blueprint paths;
-        -- verify non-base Blueprint classes are loaded in memory before caching a watcher.
+        -- verify non-base Blueprint classes are loaded in memory before registering.
         if path ~= "/Script/SB.SBCharacter" and type(self.env.StaticFindObject) == "function"
             and not lookup(self.env, path) then return nil end
         -- UE4SS supplies no hook IDs for this API. Keep one dispatcher per class,
         -- using the same registry across soft reloads; a closed buffer ignores events.
-        watcher = {buffers = {}, activeCount = 0}
+        watcher = watcher or {buffers = {}, activeCount = 0}
         local registered, result = pcall(self.env.NotifyOnNewObject, path, function(object)
             if not object or (watcher.activeCount or 0) <= 0 then return end
             for buffer in pairs(watcher.buffers) do
@@ -643,6 +662,7 @@ local function spawnWatcher(self, path)
             end
         end)
         if not registered or result == false then return nil end
+        watcher.unhooked = nil
         self.spawnWatchers[path] = watcher
     end
     return watcher
@@ -650,11 +670,20 @@ end
 
 function Actor:watchSpawn(def, point)
     local watcher = spawnWatcher(self, def.classPath)
-    if not watcher and def.classPath ~= "/Script/SB.SBCharacter" then
-        watcher = spawnWatcher(self, "/Script/SB.SBCharacter")
+    -- Never fall back to /Script/SB.SBCharacter for Squad Blueprints: UE4's FAsyncLoadingThread
+    -- constructs unloaded character CDOs off the game thread, and NotifyOnNewObject on the base
+    -- class would enter the Lua VM concurrently with game-thread polling or asset streaming.
+    -- Unloaded Squad Blueprints have def.className and are claimed safely on the game thread via scan.
+    if not watcher and def.classPath ~= "/Script/SB.SBCharacter"
+        and def.className and type(self.env.FindAllOf) == "function" then
+        watcher = self.spawnWatchers[def.classPath]
+        if not watcher then
+            watcher = {buffers = {}, activeCount = 0, unhooked = true}
+            self.spawnWatchers[def.classPath] = watcher
+        end
     end
     if not watcher then return nil end
-    local buffer = {watcher = watcher}
+    local buffer = {watcher = watcher, unhooked = watcher.unhooked == true, classPath = def.classPath}
     -- Pool reuse may reactivate a previously confirmed companion without firing
     -- NotifyOnNewObject; Companions:claim filters active, hidden, and tagged handles.
     for _, previous in ipairs(watcher.known or {}) do
@@ -676,6 +705,10 @@ end
 function Actor:rememberSpawn(buffer, object)
     local watcher = buffer and buffer.watcher
     if not watcher then return end
+    if watcher.unhooked and buffer.classPath then
+        spawnWatcher(self, buffer.classPath)
+        buffer.unhooked = watcher.unhooked == true
+    end
     local known = watcher.known or {}
     watcher.known = known
     local addr = Actor.address(object)

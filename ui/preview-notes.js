@@ -1,5 +1,67 @@
 // Cumulative preview bulletins for local x.y.z-beta-N builds before promotion to stable.
 window.SCPreviewNotes = {
+  "2.3.5": {
+    base: "2.3.4",
+    title: {
+      zh: "Boss 战防投技与残血处决保护、手柄全部召唤防崩溃及红莲跟随优化",
+      en: "Boss grab & finisher protection, controller Summon All crash fix, and Scarlet follow improvements"
+    },
+    added: [
+      [
+        {
+          since: 2,
+          zh: "设置页新增「禁用同伴投技」开关（默认开启）：屏蔽渡鸦、红莲等 Boss 同伴的处决与投技动作，彻底解决三人围攻时敌方 Boss 被卡住定身的问题，同时补全两人全套无投技高伤连招。",
+          en: "Added a Disable companion grab attacks toggle in Settings (on by default), preventing Boss companions' grab finishers from freezing enemy Bosses while expanding their full grab-free combo repertoire."
+        }
+      ]
+    ],
+    adjustments: [
+      [
+        {
+          since: 1,
+          zh: "提升红莲常速与冲刺追赶速度，使其在伊芙长距离冲刺赶路时能够稳定跟上而不再掉队传送；单人或双人随行时自动紧凑编队间距，缩短红莲起步等待距离。",
+          en: "Increased Scarlet's normal and sprint catch-up speeds so she keeps pace with sprinting EVE without falling behind, and dynamically compacted squad spacing when fewer companions are active so solo Scarlet starts moving sooner."
+        }
+      ]
+    ],
+    fixes: [
+      [
+        {
+          since: 4,
+          zh: "修复「同伴不会被攻击」阵营策略未生效的问题：切换该选项后会自动重刷已在场同伴以立即切换阵营，并附加原生不可索敌保护，彻底避免同伴攻击敌人后被反击锁定。",
+          en: "Fixed Enemies ignore companions not taking effect: switching this option now reloads active companions in place immediately and applies native untargetable protection so enemies never retaliate-lock onto companions."
+        }
+      ],
+      [
+        {
+          since: 4,
+          zh: "修复战斗中敌人与同伴偶发原地站立不动的问题：交战期间恢复同伴对敌人的实体碰撞（仅保留与伊芙及队友的穿透）防止胶囊体重叠卡死敌人移动，扩大近战连招判定半径适配大型首领体型，并修复阶段演出后反击姿态偶发掉回待机的状态锁。",
+          en: "Fixed enemies and companions occasionally standing still in combat: restored solid collision against enemies during fights (while keeping EVE/ally pass-through) to prevent capsule-overlap movement locks, widened melee combo reach for large Bosses, and cleared stale battle-off latches after phase transitions."
+        }
+      ],
+      [
+        {
+          since: 3,
+          zh: "修复手柄「全部召唤」组合键触发异步资源加载竞争导致游戏崩溃的问题，同时兼容手柄扳机键（LT / RT）组合输入。",
+          en: "Fixed a game crash when using the controller Summon All hotkey caused by cross-thread asset loading contention, and added analog trigger (LT / RT) chord support."
+        }
+      ],
+      [
+        {
+          since: 3,
+          zh: "修复首领挑战（如荒漠潜行者）中 Boss 濒死阶段被同伴持续连击打断处决准备、导致残血锁血不死的问题：Boss 血量降至处决线（≤ 2.5%）时同伴会自动收手让出终结一击。",
+          en: "Fixed Bosses (such as Desert Stalker in Boss Challenge) becoming unkillable at sliver HP when companions interrupted their finisher transition; companions now hold fire once a Boss drops to <= 2.5% HP so EVE can land the finisher cleanly."
+        }
+      ],
+      [
+        {
+          since: 1,
+          zh: "修复红莲在周围无近处敌人时仍滞留在警戒状态、原地慢走或需拉开很远才追赶的问题；战后或挥刀破箱后转身赶路时立即恢复贴身跟随，并加快对远处无效目标的忽略响应。",
+          en: "Fixed Scarlet staying in combat alert and pacing or waiting at long range when no nearby enemies are engaged, resumed close following immediately when running on after attacks, and ignored out-of-range targets on the first check."
+        }
+      ]
+    ]
+  },
   "2.3.4": {
     base: "2.3.3",
     title: {

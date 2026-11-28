@@ -44,6 +44,7 @@ namespace StellarBladeCompanions
                 { "restore_squad", false },
                 { "pass_through", true },
                 { "native_ai", true },
+                { "disable_grabs", true },
                 { "notices", true },
                 { "sprint", true },
                 { "tribe_mode", "npc" },

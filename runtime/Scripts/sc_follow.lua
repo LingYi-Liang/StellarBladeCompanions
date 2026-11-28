@@ -186,8 +186,13 @@ function Follow:step(o)
     local leave = self.regrouping and gap <= returnDist and not floorApart
         and now >= (self.regroupSince or -math.huge) + holdTime
     -- While EVE fights or a valid target is engaged, companions roam up to combatRoam.
+    -- When no enemy is engaged and EVE actively runs away (>= 350 cm/s), resume normal
+    -- follow spacing immediately instead of stranding companions up to 26 m behind.
+    local eveLeaving = not fighting and o.inCombat ~= true and o.hasEnemy ~= true
+        and eveSpeed ~= nil and eveSpeed >= 350^2
+        and ((eve.X - pos.X) * o.eveVelocity.X + (eve.Y - pos.Y) * o.eveVelocity.Y) > 0
     local roamRadius = activeCombat and RULE.combatRoam or RULE.battleRoam
-    local roam = activeCombat and o.battleMode ~= "passive" and not self.regrouping
+    local roam = activeCombat and not eveLeaving and o.battleMode ~= "passive" and not self.regrouping
     local startGap = roam and math.max(roamRadius - radius, RULE.startGap) or RULE.startGap
     -- MoveToActor includes capsule overlap. Respect its AlreadyAtGoal receipt until
     -- the relative position or chosen formation radius actually changes.

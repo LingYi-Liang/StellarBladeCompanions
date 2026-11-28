@@ -514,4 +514,10 @@ do
     assert(cActions[1].name == "installTree" and cActions[1].argument == "native", "combat regroup resumes in 1.2s at 11.5m")
     cf:applied(cActions[1], true, co.now)
     assert(not cf:isRegrouping())
+
+    -- When no enemy is locked and EVE actively runs away (>= 350 cm/s), follow resumes at normal spacing instead of stranding to 26 m.
+    local lf, lo = fixture()
+    lo.eveBattle, lo.inCombat, lo.hasEnemy = true, false, false
+    lo.eve, lo.position, lo.eveVelocity, lo.now = point(0), point(-600), point(600), 12
+    expectMove(lf, lo, 220)
 end

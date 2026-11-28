@@ -7,9 +7,15 @@ local Roster = require("sc_roster")
 local Tree = {}
 local SERIAL_KEY = "__StellarCompanionsTreeSerial"
 local TARGET = 1
+local HP = 1
 local MAX_HP = 2
 local DUMMY_HP = 10
+local BOSS_FINISHER_MAX_HP = 25000
+local BOSS_FINISHER_HP_RATE = 2.5
 local NOT_TARGETED = "NotTargeted_Infinite"
+local NOT_TARGETED_DISPEL = "NotTargeted_Dispel"
+local UNTARGETABLE_ON_KEY = "SC_UntargetableOn"
+local UNTARGETABLE_OFF_KEY = "SC_UntargetableOff"
 local AT_MOST, ABOVE, AT_LEAST = 3, 4, 5
 local CHASE_RANGE = 2600
 local DASH_TIMER = "SC_Timer_Dash"
@@ -195,7 +201,7 @@ local function approvedGroups(definition, skills)
     local dash = combat and combat.dash
     local fallback = #groups == 0
     if fallback then
-        local range = math.max(360, (combat and combat.approach or 200) + 120)
+        local range = math.max(480, (combat and combat.approach or 200) + 280)
         for _, skill in ipairs(definition.skills or skills) do
             if approved[skill] and (not dash or skill ~= dash.skill) then
                 groups[#groups + 1] = { skills = {skill}, range = range, weight = 1 }
@@ -302,7 +308,26 @@ local function buildFight(tree, definition, skills, holding)
     local ignore = construct("effect", tree, "SC_IgnoreDummy", { bSelfActor = false, bSubTarget = false })
     setSingleName(ignore, "EffectAlias", NOT_TARGETED)
     appendChild(targets, 1, "ChildTask", ignore, targetGuards(tree, "SC_IgnoreDummy", AT_MOST))
-    local nextSlot = 2
+
+    -- Yield the final sliver on Bosses (MaxHP >= 25000, HP <= 2.5%) so companions never
+    -- hit-stun or interrupt MinimumHP / Immortal / FinishReady QTE finishers (such as
+    -- Desert Stalker in Boss Challenge / Rematch).
+    local yieldFinisher = construct("wait", tree, "SC_YieldFinisher", {
+        WaitTime = 0.25, bReturnSucceeded = true,
+    })
+    appendChild(targets, 2, "ChildTask", yieldFinisher, {
+        construct("relation", tree, "SC_YieldFinisherEnemy", {TargetRelation = 2}),
+        construct("alive", tree, "SC_YieldFinisherAlive", {ActorType = TARGET, CheckType = 0}),
+        construct("stat", tree, "SC_YieldFinisherBossHP", {
+            ActorType = TARGET, CheckStat = MAX_HP, CheckValue = BOSS_FINISHER_MAX_HP,
+            CompareOP = AT_LEAST, bRateValue = false,
+        }),
+        construct("stat", tree, "SC_YieldFinisherLowHP", {
+            ActorType = TARGET, CheckStat = HP, CheckValue = BOSS_FINISHER_HP_RATE,
+            CompareOP = AT_MOST, bRateValue = true,
+        }),
+    })
+    local nextSlot = 3
     if dash then
         appendDash(tree, targets, dash, nextSlot)
         nextSlot = nextSlot + 2
@@ -332,21 +357,40 @@ local function start(controller, brain, tree)
     return true
 end
 
-local function install(actor, definition, stance, uid, skills)
+local function appendTargetPolicy(tree, root, slot, untargetable)
+    local keyName = untargetable and UNTARGETABLE_ON_KEY or UNTARGETABLE_OFF_KEY
+    local effectAlias = untargetable and NOT_TARGETED or NOT_TARGETED_DISPEL
+    local sequence = construct("sequence", tree, "SC_TargetPolicy")
+    local selfEffect = construct("effect", tree, "SC_SelfTargetEffect", { bSelfActor = true, bSubTarget = false })
+    setSingleName(selfEffect, "EffectAlias", effectAlias)
+    appendChild(sequence, 1, "ChildTask", selfEffect)
+    appendChild(sequence, 2, "ChildTask", construct("blackboardSet", tree, "SC_SetTargetPolicy", {
+        KeyName = keyName, VarType = 0, IntValue = 1, bAdditive = false, bReturnSucceeded = true,
+    }))
+    appendChild(root, slot, "ChildComposite", sequence, {
+        construct("blackboardCheck", tree, "SC_CheckTargetPolicy", {
+            KeyName = keyName, ActorType = 0, CompareOP = 0, VarType = 0, IntValue = 0,
+        }),
+    })
+end
+
+local function install(actor, definition, stance, uid, skills, untargetable)
     local holding = stance == "guard"
     local combat = holding or stance == "assist" or stance == "retaliate"
     assert(combat or stance == "passive", "Invalid tree stance")
     assert(not combat or type(skills) == "table" and #skills > 0, "Combat tree needs audited skills")
     assert(type(uid) == "string" and uid ~= "" or type(uid) == "number", "Invalid companion uid")
+    assert(untargetable == nil or type(untargetable) == "boolean", "Invalid untargetable flag")
 
     local controller, brain = companionBrain(actor)
     local cache = ownedTrees[actor] or {}
     ownedTrees[actor] = cache
     local sensing = not combat and definition and definition.canSense == true
     local kind = holding and "guard" or combat and "combat" or sensing and "sense" or "passive"
-    if not sameObject(cache.controller, controller) or cache.uid ~= uid or cache.skills ~= skills then
+    if not sameObject(cache.controller, controller) or cache.uid ~= uid
+        or cache.skills ~= skills or cache.untargetable ~= untargetable then
         cache.passive, cache.sense, cache.combat, cache.guard, cache.current = nil, nil, nil, nil, nil
-        cache.controller, cache.uid, cache.skills = controller, uid, skills
+        cache.controller, cache.uid, cache.skills, cache.untargetable = controller, uid, skills, untargetable
     end
     local previous = cache[kind]
     if valid(previous) then
@@ -360,12 +404,16 @@ local function install(actor, definition, stance, uid, skills)
     local tree = construct("tree", controller, "SC_Tree_" .. tostring(uid) .. "_" .. serial)
     local root = construct("selector", tree, "SC_Root")
     local idleIndex = 1
+    if untargetable ~= nil then
+        appendTargetPolicy(tree, root, idleIndex, untargetable)
+        idleIndex = idleIndex + 1
+    end
     if combat then
         local fight = buildFight(tree, definition, Roster.playableSkills(definition, skills), holding)
         assert(fight or holding, "No complete audited attack can start from this stance")
         if fight then
-            appendChild(root, 1, "ChildComposite", fight)
-            idleIndex = 2
+            appendChild(root, idleIndex, "ChildComposite", fight)
+            idleIndex = idleIndex + 1
         end
     elseif sensing then
         local sense = construct("sequence", tree, "SC_Sense")
@@ -373,8 +421,8 @@ local function install(actor, definition, stance, uid, skills)
         appendChild(sense, 2, "ChildTask", construct("wait", tree, "SC_SenseWait", {
             WaitTime = 0.25, bReturnSucceeded = true,
         }))
-        appendChild(root, 1, "ChildComposite", sense)
-        idleIndex = 2
+        appendChild(root, idleIndex, "ChildComposite", sense)
+        idleIndex = idleIndex + 1
     end
     appendChild(root, idleIndex, "ChildTask", construct("wait", tree, "SC_Idle", {
         WaitTime = 0.1, bReturnSucceeded = true,
@@ -389,8 +437,8 @@ local function install(actor, definition, stance, uid, skills)
     return true
 end
 
-function Tree.install(actor, definition, stance, uid, skills)
-    local ok, result = pcall(install, actor, definition, stance, uid, skills)
+function Tree.install(actor, definition, stance, uid, skills, untargetable)
+    local ok, result = pcall(install, actor, definition, stance, uid, skills, untargetable)
     if ok then return result end
     return nil, tostring(result)
 end

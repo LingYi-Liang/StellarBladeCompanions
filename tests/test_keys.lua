@@ -190,4 +190,32 @@ do
     assert(f.reads.F6 == nil and f.reads.None == nil)
 end
 
+do
+    -- Controller summon_all bound to LB + LT supports analog trigger state and hysteresis.
+    local config = Config.parse([[{"keys":{"gamepad":{
+        "modifier":"Gamepad_LeftShoulder","summon_all":"Gamepad_LeftTrigger"
+    }}}]])
+    assert(not config.config_error)
+    local f = fixture(config)
+    local analog = 0.0
+    f.controller.GetInputAnalogKeyState = function(self, key)
+        assert(self.valid and key.KeyName.name == "Gamepad_LeftTriggerAxis")
+        return analog
+    end
+    f.tick(0)
+    f.held.Gamepad_LeftShoulder = true
+    f.tick(0.1)
+    analog = 0.60
+    f.tick(0.2)
+    f.expect(1, "summon_all")
+    analog = 0.45
+    f.tick(0.6)
+    assert(#f.emitted == 1, "hysteresis above 0.40 keeps trigger held without re-firing")
+    analog = 0.20
+    f.tick(0.7)
+    analog = 0.70
+    f.tick(0.8)
+    f.expect(2, "summon_all")
+end
+
 print("sc_keys passed")

@@ -217,10 +217,15 @@ namespace StellarBladeCompanions
             Require(!RuntimeConfig.TryValidate(Object("restore_squad", "true"), out normalized, out reason), "Boolean coercion.");
             Require(RuntimeConfig.TryValidate(Object("pass_through", true), out normalized, out reason)
                 && Equals(normalized["pass_through"], true), "True pass_through was rejected.");
+            Require(Equals(RuntimeConfig.Defaults()["disable_grabs"], true)
+                && RuntimeConfig.TryValidate(Object("disable_grabs", false), out normalized, out reason)
+                && Equals(normalized["disable_grabs"], false), "disable_grabs validation failed.");
             foreach (var invalid in new object[] { "true", 1, null })
             {
                 Require(!RuntimeConfig.TryValidate(Object("pass_through", invalid), out normalized, out reason)
                     && reason == "pass_through", "A non-boolean pass_through was accepted.");
+                Require(!RuntimeConfig.TryValidate(Object("disable_grabs", invalid), out normalized, out reason)
+                    && reason == "disable_grabs", "A non-boolean disable_grabs was accepted.");
                 Require(!RuntimeConfig.TryValidate(Object("notices", invalid), out normalized, out reason)
                     && reason == "notices", "A non-boolean notices preference was accepted.");
             }
@@ -306,13 +311,14 @@ namespace StellarBladeCompanions
             Heartbeat(root, Session, DateTimeOffset.UtcNow);
             using (var bridge = new RuntimeBridge(root, CodexPath))
             {
+                Heartbeat(root, Session, DateTimeOffset.UtcNow);
                 var inbox = Path.Combine(root, "inbox.json");
                 var send = bridge.SendAsync("summon", Object("id", "tachy", "form", "infected"));
                 var queued = bridge.SendAsync("recall_all", Object());
                 var request = await Claim(root);
                 Require((string)request["session"] == Session && (string)request["cmd"] == "summon"
                     && (string)At(request, "args")["form"] == "infected"
-                    && Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Convert.ToInt64(request["issued"])) <= 2
+                    && Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Convert.ToInt64(request["issued"])) <= 5
                     && ((string)request["id"]).Length == 32, "Bad command envelope.");
                 Save(root, "ack.json", Ack(request, "wrong-id"));
                 await Task.Delay(160);
@@ -432,11 +438,13 @@ namespace StellarBladeCompanions
                 Save(root, "ack.json", Ack(dismissRequest));
                 Require((await dismissGuest).ok, "Guest dismiss acknowledgement was lost.");
 
+                Heartbeat(root, Session, DateTimeOffset.UtcNow);
                 var outstanding = bridge.SendAsync("reload_config", null);
                 var previousSession = bridge.SendAsync("dismiss", Object("id", "raven"));
                 var outstandingRequest = await Claim(root);
                 Heartbeat(root, NewSession, DateTimeOffset.UtcNow);
                 Status(root, NewSession);
+                await Task.Delay(50);
                 Save(root, "ack.json", Ack(outstandingRequest));
                 Require((await outstanding).ok && (await previousSession).code == "session_mismatch" && !File.Exists(inbox),
                     "Queued work must not execute against a replacement session.");

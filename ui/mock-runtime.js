@@ -26,7 +26,7 @@
   const path = "C:\\Games\\StellarBlade";
   const settings = {
     gamePath: path, gameFound: true, ue4ss: true, installed: true, installedVersion: "2.0.0",
-    packageVersion: "2.0.0", isBeta: false, localVersions: ["2.3.4", "2.3.3", "2.3.2", "2.3.4-beta-2"],
+    packageVersion: "2.0.0", isBeta: false, localVersions: ["2.3.5", "2.3.4", "2.3.3", "2.3.2", "2.3.5-beta-4"],
     rollbackAvailable: false, updateConfigured: true,
     gameRunning: true, language: "zh"
   };

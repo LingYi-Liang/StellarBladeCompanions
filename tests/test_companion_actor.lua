@@ -328,6 +328,12 @@ do
     assert(Actor.passThrough(compActor, eveActor, true, state))
     assert(compActor.bIgnoreCharacterCollision and compActor.bDisableLocationFromOverlapCollision and compActor.bDisableMoveCollisionOverlap)
     assert(ignored[1].on and ignored[2].on and ignored[3].on and chanResp[1] == 0 and chanResp[2] == 0)
+    -- Combat solid mode restores global character collision flags against enemies while keeping EVE ignores active.
+    assert(Actor.passThrough(compActor, eveActor, true, state, true))
+    assert(not compActor.bIgnoreCharacterCollision and not compActor.bDisableLocationFromOverlapCollision and not compActor.bDisableMoveCollisionOverlap)
+    assert(ignored[1].on and ignored[2].on and ignored[3].on and chanResp[1] == 0 and chanResp[2] == 0)
+    assert(Actor.passThrough(compActor, eveActor, true, state, false))
+    assert(compActor.bIgnoreCharacterCollision and compActor.bDisableLocationFromOverlapCollision and compActor.bDisableMoveCollisionOverlap)
     assert(Actor.passThrough(compActor, eveActor, false, state))
     assert(not compActor.bIgnoreCharacterCollision and not compActor.bDisableLocationFromOverlapCollision and not compActor.bDisableMoveCollisionOverlap)
     assert(not ignored[1].on and not ignored[2].on and not ignored[3].on and chanResp[1] == 2 and chanResp[2] == 2)
@@ -341,22 +347,25 @@ do
     assert(not compActor.bIgnoreCharacterCollision and not compActor.bDisableLocationFromOverlapCollision
         and not compActor.bDisableMoveCollisionOverlap and chanResp[1] == 2 and chanResp[2] == 2)
 
-    -- Unloaded Blueprint class paths fall back to /Script/SB.SBCharacter without caching a dead watcher,
-    -- and close-range known pooled actors are retained in the buffer.
-    local watchHooks = {}
+    -- Unloaded Squad Blueprint class paths never hook /Script/SB.SBCharacter on FAsyncLoadingThread;
+    -- they use an unhooked game-thread buffer first and promote to a class-specific hook once loaded.
+    local watchHooks, classLoaded = {}, false
     local unloadedEnv = {
-        StaticFindObject = function() return nil end,
+        StaticFindObject = function(path) return classLoaded and object({}) or nil end,
+        FindAllOf = function() return {} end,
         NotifyOnNewObject = function(path, fn) watchHooks[path] = fn end,
     }
     local unloadedWatcher = Actor.new(unloadedEnv)
-    local unloadedDef = {classPath = "/Game/Unloaded/CH_Unloaded.CH_Unloaded_C"}
+    local unloadedDef = {classPath = "/Game/Unloaded/CH_Unloaded.CH_Unloaded_C", className = "CH_Unloaded_C"}
     local fallbackBuf = assert(unloadedWatcher:watchSpawn(unloadedDef, {X = 0, Y = 0, Z = 0}))
-    assert(not watchHooks[unloadedDef.classPath] and watchHooks["/Script/SB.SBCharacter"])
+    assert(fallbackBuf.unhooked and not watchHooks[unloadedDef.classPath] and not watchHooks["/Script/SB.SBCharacter"])
+    classLoaded = true
     local closePooled = object({GetAddress = function() return 999 end, K2_GetActorLocation = function() return {X = 10, Y = 0, Z = 0} end})
     unloadedWatcher:rememberSpawn(fallbackBuf, closePooled)
+    assert(watchHooks[unloadedDef.classPath] and not watchHooks["/Script/SB.SBCharacter"] and not fallbackBuf.unhooked)
     unloadedWatcher:finishSpawn(unloadedDef, fallbackBuf)
     local nextBuf = assert(unloadedWatcher:watchSpawn(unloadedDef, {X = 0, Y = 0, Z = 0}))
-    assert(#nextBuf == 1 and nextBuf[1] == closePooled)
+    assert(not nextBuf.unhooked and #nextBuf == 1 and nextBuf[1] == closePooled)
     unloadedWatcher:finishSpawn(unloadedDef, nextBuf)
 
     local world = object({GetAddress = function() return 77 end})
@@ -389,4 +398,20 @@ do
     checker:beginNavigationPump("77")
     barrier, hasEnemy = checker:lockBarrier(entry, ctx, 4, true)
     assert(barrier == nil and hasEnemy == true, "airborne Boss leap must not trigger false floor veto")
+
+    -- A newly acquired distant or hidden target is evaluated immediately without waiting out the 0.5 s same-target throttle.
+    local distantFoe = object({GetAddress = function() return 99 end, GetWorld = function() return world end, Tags = {},
+        pos = {X = 4500, Y = 0, Z = 0}, GetActorBottomLocation = function(self) return self.pos end})
+    ally.GetLockOnTargetCharacter = function() return distantFoe end
+    checker:beginNavigationPump("77")
+    barrier, hasEnemy = checker:lockBarrier(entry, ctx, 4.1, false)
+    assert(barrier == "leash" and not hasEnemy, "new distant target must be vetoed on the very first survey")
+    distantFoe.pos = {X = 400, Y = 0, Z = 0}
+    distantFoe.bHidden = true
+    local hiddenFoe = object({GetAddress = function() return 100 end, GetWorld = function() return world end, Tags = {},
+        bHidden = true, GetActorBottomLocation = function() return {X = 400, Y = 0, Z = 0} end})
+    ally.GetLockOnTargetCharacter = function() return hiddenFoe end
+    checker:beginNavigationPump("77")
+    barrier, hasEnemy = checker:lockBarrier(entry, ctx, 4.2, false)
+    assert(barrier == "hidden" and not hasEnemy, "pooled hidden targets must never count as valid combat locks")
 end

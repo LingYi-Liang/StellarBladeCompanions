@@ -490,10 +490,10 @@
             <small>${t("同伴不会挡住伊芙，伊芙可以直接穿过她们。", "Companions never block EVE; she walks right through them.")}</small></div>
             <button type="button" class="sw" role="switch" data-pass-through aria-checked="${config.pass_through}"
               aria-label="${t("同伴可穿透", "Walk through companions")}"></button></div>
-          <div class="row aux-restore"><div><span>${t("原版高攻 AI", "Vanilla Boss AI")}</span>
-            <small>${t("Boss 同伴参战时启用原版高欲望 AI 连招与追击。", "Use high-aggression vanilla Boss AI movesets in combat.")}</small></div>
-            <button type="button" class="sw" role="switch" data-native-ai aria-checked="${config.native_ai !== false}"
-              aria-label="${t("原版高攻 AI", "Vanilla Boss AI")}"></button></div>
+          <div class="row aux-restore"><div><span>${t("禁用同伴投技", "Disable companion grab attacks")}</span>
+            <small>${t("默认开启：屏蔽 Boss 同伴的处决与投技动作，避免敌方 Boss 被卡住定身；关闭后恢复原版完整连招（含投技）。", "On by default: prevents Boss companions from using synced grab finishers that can freeze enemy Bosses; turn off for unfiltered Boss AI.")}</small></div>
+            <button type="button" class="sw" role="switch" data-disable-grabs aria-checked="${config.disable_grabs !== false}"
+              aria-label="${t("禁用同伴投技", "Disable companion grab attacks")}"></button></div>
           <div class="row aux-restore"><span>${notices}</span>
             <button type="button" class="sw" role="switch" data-notices aria-checked="${config.notices}"
               aria-label="${notices}"></button></div>
@@ -530,7 +530,7 @@
     const details = new Map(Array.from(root.querySelectorAll("details"), (entry, index) => [detailKey(entry, index), entry.open]));
     const focused = root.contains(document.activeElement) ? document.activeElement : null;
     const focusAttrs = ["data-bind", "data-clear-bind", "data-language", "data-tribe", "data-restore", "data-pass-through",
-      "data-native-ai", "data-notices", "data-operation", "data-check-online", "data-apply-version",
+      "data-disable-grabs", "data-native-ai", "data-notices", "data-operation", "data-check-online", "data-apply-version",
       "data-refresh-all-appearance", "data-scenario", "name", "data-reset-keys"];
     const focusAttr = focusAttrs.find(attr => focused?.hasAttribute(attr));
     const focusValue = focusAttr ? focused.getAttribute(focusAttr) : null;
@@ -745,6 +745,12 @@
       void context.saveConfig(config => { config.restore_squad = !config.restore_squad; });
     } else if (data.passThrough !== undefined) {
       void context.saveConfig(config => { config.pass_through = !config.pass_through; });
+    } else if (data.disableGrabs !== undefined) {
+      void context.saveConfig(config => {
+        const next = config.disable_grabs === false;
+        config.disable_grabs = next;
+        if (!next) config.native_ai = true;
+      });
     } else if (data.nativeAi !== undefined) {
       void context.saveConfig(config => { config.native_ai = config.native_ai === false; });
     } else if (data.notices !== undefined) {
@@ -801,7 +807,7 @@
           snapshot.diagnostics, snapshot.status?.build, snapshot.status?.session, snapshot.status?.features?.config_error,
           snapshot.status?.companions?.length, Boolean(snapshot.status?.guest), snapshot.status?.guests?.length,
           updateCheck, refreshBusy,
-          config.tribe_mode, config.restore_squad, config.pass_through, config.native_ai, config.notices]);
+          config.tribe_mode, config.restore_squad, config.pass_through, config.disable_grabs, config.native_ai, config.notices]);
       if (key !== renderedKey) {
         const animate = renderedKey === undefined;
         renderedKey = key;

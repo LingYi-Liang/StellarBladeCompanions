@@ -10,9 +10,9 @@ local guests = {
 }
 local installs = {}
 local tree = {}
-function tree.install(actor, definition, stance, uid, skills)
+function tree.install(actor, definition, stance, uid, skills, untargetable)
     installs[#installs + 1] = {actor = actor, id = definition.id, stance = stance, uid = uid,
-        form = definition.form, skills = skills}
+        form = definition.form, skills = skills, untargetable = untargetable}
     assert(stance == "passive" or #skills > 0)
     assert(actor.rowIsRestored(), "CharacterTable must be restored before starting the tree")
     if actor.onInstall then actor.onInstall() end
@@ -607,13 +607,16 @@ do
     f.manager:configure(Config.parse(
         '{"default_stance":"passive","tribe_mode":"drone","boss_speed_override":true,"boss_speed":620}'))
     f:tick(750)
-    assert(actor.CharacterMovement.MaxRunSpeedOverride == 560)
+    assert(not actor:IsValid() and actor.CharacterMovement.MaxRunSpeedOverride == 150)
+    f:tick(1151)
+    local newActor = assert(f.manager.entries.raven.actor)
+    assert(newActor ~= actor and newActor.CharacterMovement.MaxRunSpeedOverride == 560)
     local features, status = f.manager:features(), f.manager:status()[1]
-    assert(features.tribe_mode == "drone" and status.tribe_mode == "npc"
+    assert(features.tribe_mode == "drone" and status.tribe_mode == "drone"
         and features.boss_speed_override == nil)
     f.ctx.worldKey = "200"
-    f:tick(800)
-    assert(actor.CharacterMovement.MaxRunSpeedOverride == 150)
+    f:tick(1200)
+    assert(newActor.CharacterMovement.MaxRunSpeedOverride == 150)
 end
 
 do
@@ -1296,7 +1299,7 @@ do
     end
     f.options.loop.trackHook = function() return "tracked" end
     f.options.loop.dropHook = function() return true end
-    f.manager:configure(Config.parse('{"default_stance":"retaliate"}'))
+    f.manager:configure(Config.parse('{"default_stance":"retaliate","disable_grabs":false}'))
     f:tick(0)
     local sumRaven = f:issue("summon", {id = "raven"})
     f:tick(10)
@@ -1484,7 +1487,7 @@ do
     local btPath = "/Game/GameDesign/Combat/BehaviorTree/Monster/M_Scarlet_AI"
     f.rows[roster.scarlet.characterRow].BehaviorTreeRes = fname(btPath)
     f.treeAssets[btPath .. ".M_Scarlet_AI"] = valid{}
-    f.manager:configure(Config.parse('{"default_stance":"assist"}'))
+    f.manager:configure(Config.parse('{"default_stance":"assist","disable_grabs":false}'))
     f:tick(0)
     local sum = f:issue("summon", {id = "scarlet"})
     f:tick(10)
@@ -1530,6 +1533,128 @@ do
     f2:tick(11100)
     f2:tick(11600)
     expect(true, "ok", retryRaven())
+
+    -- Solo Scarlet uses dynamic slot 0 (mid radius 300 instead of 440), ignores sticky Boss IsBattle() == true
+    -- when no enemy is locked, and drops out of native Boss AI to follow immediately when EVE sprints away.
+    local f3 = fixture()
+    local evePos = {X = 1000, Y = 2000, Z = 40}
+    local eveVel = {X = 0, Y = 0, Z = 0}
+    f3.ctx.pawn.K2_GetActorLocation = function() return evePos end
+    f3.ctx.pawn.GetVelocity = function() return eveVel end
+    f3.rows[roster.scarlet.characterRow].BehaviorTreeRes = fname(btPath)
+    f3.treeAssets[btPath .. ".M_Scarlet_AI"] = valid{}
+    f3.manager:configure(Config.parse('{"default_stance":"retaliate"}'))
+    f3:tick(0)
+    local sumScarlet = f3:issue("summon", {id = "scarlet"})
+    f3:tick(10)
+    f3:tick(420)
+    expect(true, "ok", sumScarlet())
+    local scEntry = f3.manager.entries.scarlet
+    local scActor = scEntry.actor
+    local lastMoveRadius = nil
+    local moveStatus = 0
+    scActor.IsBattle = function() return true end -- Boss pawn spawns with sticky IsBattle() == true
+    scActor.IsRunningSkill = function() return false end
+    scActor.GetController = function()
+        return valid{
+            GetMoveStatus = function() return moveStatus end,
+            MoveToActor = function(_, _, r) lastMoveRadius = r; moveStatus = 3; return 2 end,
+            StopMovement = function() moveStatus = 0 end,
+        }
+    end
+    -- Past the 1.5 s grace, sticky IsBattle() == true must NOT push Scarlet into native/fighting without an enemy.
+    f3:tick(2200)
+    assert(scEntry.installed == "passive" and scEntry.unitBattle == false)
+    evePos = {X = 1450, Y = 2000, Z = 40} -- 450 cm away from spawn (~750 cm total, > 300 + 120)
+    f3:tick(2500)
+    assert(scEntry.followSlot == 0 and lastMoveRadius == 300 and scEntry.state == "following",
+        "solo Scarlet must use slot 0 radius (300) and follow immediately")
+
+    -- Summoning Tachy shifts Scarlet to slot 1 (radius 370); dismissing Tachy restores Scarlet to slot 0.
+    local sumTachy = f3:issue("summon", {id = "tachy"})
+    f3:tick(2550)
+    f3:tick(3000)
+    expect(true, "ok", sumTachy())
+    f3:tick(3300)
+    assert(f3.manager.entries.tachy.followSlot == 0 and scEntry.followSlot == 1)
+    local disTachy = f3:issue("dismiss", {id = "tachy"})
+    f3:tick(3350)
+    expect(true, "ok", disTachy())
+    f3:tick(3600)
+    assert(scEntry.followSlot == 0)
+
+    -- Default disable_grabs = true keeps Scarlet on her audited grab-free combat tree during battle
+    -- so Boss grabs never freeze enemy Bosses; explicitly setting disable_grabs = false enables native Boss AI,
+    -- and EVE sprinting away without an enemy still drops native AI and resumes MoveToActor immediately.
+    moveStatus, lastMoveRadius = 0, nil
+    f3.ctx.pawn.IsBattle = function() return true end
+    scActor.pos = copy(evePos, -100)
+    eveVel = {X = 0, Y = 0, Z = 0}
+    f3:tick(3900)
+    assert(scEntry.installed == "retaliate", "default disable_grabs=true must use audited grab-free SC_Tree in combat")
+    f3.manager:configure(Config.parse('{"default_stance":"retaliate","disable_grabs":false}'))
+    f3:tick(4200)
+    assert(scEntry.installed == "native", "explicit disable_grabs=false enables vanilla Boss AI")
+    evePos = {X = 2100, Y = 2000, Z = 40}
+    eveVel = {X = 600, Y = 0, Z = 0}
+    f3:tick(4500)
+    assert(scEntry.installed ~= "native" and lastMoveRadius == 300 and scEntry.state == "following",
+        "EVE sprinting away without an enemy must drop native AI and resume MoveToActor immediately")
+
+    -- Controller summon_all hotkey with initially unloaded Squad Blueprints and LoadAsset present:
+    -- never calls synchronous LoadAsset on character Blueprints, never hooks /Script/SB.SBCharacter,
+    -- claims all 3 companions via game-thread scan, and reports dlc_unavailable when DLC never mounts.
+    local f4 = fixture()
+    local loadedClasses = {}
+    local origFind = f4.env.StaticFindObject
+    f4.env.LoadAsset = function(path)
+        error("synchronous LoadAsset must not run during summon_all: " .. tostring(path))
+    end
+    f4.env.StaticFindObject = function(path)
+        for _, id in ipairs(roster.order) do
+            local def = roster.select(id)
+            if path == def.classPath and not loadedClasses[path] then return nil end
+        end
+        return origFind(path)
+    end
+    f4.request = function(id, point)
+        local def = roster.select(id)
+        loadedClasses[def.classPath] = true
+        f4:add(id, copy(point, 20), {suppressNotification = true})
+    end
+    f4:tick(0)
+    f4.manager:queueKey("summon_all", {})
+    for now = 0, 3200, 50 do f4:tick(now) end
+    assert(not f4.notifications["/Script/SB.SBCharacter"], "must never register base SBCharacter hook for Squad spawns")
+    local allStatus = f4.manager:status()
+    assert(#allStatus == 3 and allStatus[1].id == "tachy" and allStatus[2].id == "raven" and allStatus[3].id == "scarlet")
+
+    local f5 = fixture()
+    f5.dlc = false
+    f5.env.LoadAsset = function() error("must not LoadAsset missing DLC Blueprint") end
+    f5.request = function() end
+    f5:tick(0)
+    local missScarlet = f5:issue("summon", {id = "scarlet"})
+    f5:tick(0)
+    f5:tick(2000)
+    expect(false, "dlc_unavailable", missScarlet())
+    assert(f5.manager:features().companions[3].state == "unavailable")
+
+    -- Toggling "Enemies ignore companions" (tribe_mode = "drone") while companions are already
+    -- active immediately reloads them in place as Drone with untargetable = true.
+    local f6 = fixture()
+    f6:tick(0)
+    local sumR = f6:issue("summon", {id = "raven"})
+    f6:tick(0)
+    f6:tick(420)
+    expect(true, "ok", sumR())
+    assert(f6.manager.entries.raven.tribeMode == "npc" and installs[#installs].untargetable == false)
+    local oldRaven = f6.manager.entries.raven.actor
+    f6.manager:configure(Config.parse('{"tribe_mode":"drone"}'))
+    for now = 450, 1200, 50 do f6:tick(now) end
+    assert(not oldRaven:IsValid(), "previous NPC-tribe pawn must be dismissed")
+    assert(f6.manager.entries.raven.tribeMode == "drone" and f6.manager.entries.raven.actor:IsValid())
+    assert(f6.requests[#f6.requests].tribe == "Drone" and installs[#installs].untargetable == true)
 end
 
 print("companion commands ok")

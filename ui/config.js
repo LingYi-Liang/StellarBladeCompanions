@@ -51,9 +51,10 @@
 
   function defaults(input = {}) {
     return {
-      default_stance: "retaliate", sprint: true, restore_squad: false, pass_through: true, native_ai: true,
+      default_stance: "retaliate", sprint: true, restore_squad: false, pass_through: true, native_ai: true, disable_grabs: true,
       ...input,
       native_ai: typeof input.native_ai === "boolean" ? input.native_ai : true,
+      disable_grabs: typeof input.disable_grabs === "boolean" ? input.disable_grabs : true,
       notices: typeof input.notices === "boolean" ? input.notices : true,
       tribe_mode: input.tribe_mode === "drone" ? "drone" : "npc",
       keys: {

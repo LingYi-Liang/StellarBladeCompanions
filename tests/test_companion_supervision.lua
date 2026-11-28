@@ -998,6 +998,15 @@ do
     f.ctx.pawn.IsBattle = function() return true end
     f.pump(1.75)
     assert(f.manager.entries.tachy.installed == "retaliate", "a fresh entry still works")
+    -- Mid-fight phase event firing Event_ChangeBattleState(false) while EVE IsBattle() remains true
+    -- must expire after 3s instead of leaving retaliate companions stuck in passive forever.
+    f.battle(f.ctx.pawn, false)
+    f.pump(2.0)
+    assert(f.manager.entries.tachy.installed == "passive")
+    f.pump(4.75)
+    assert(f.manager.entries.tachy.installed == "passive")
+    f.pump(5.25)
+    assert(f.manager.entries.tachy.installed == "retaliate", "ongoing IsBattle() resumes retaliate after 3s")
 end
 
 do

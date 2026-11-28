@@ -57,8 +57,17 @@ local function valid(controller)
     return controller:IsValid()
 end
 
+local TRIGGER_AXIS = {
+    Gamepad_LeftTrigger = "Gamepad_LeftTriggerAxis",
+    Gamepad_RightTrigger = "Gamepad_RightTriggerAxis",
+}
+
 local function inputKeyDown(controller, fkey)
     return controller:IsInputKeyDown(fkey)
+end
+
+local function analogKeyState(controller, fkey)
+    return controller:GetInputAnalogKeyState(fkey)
 end
 
 local function readKey(env, controller, entry)
@@ -66,8 +75,20 @@ local function readKey(env, controller, entry)
         local ok, name = pcall(env.FName, entry.name)
         if not ok or not name then return nil end
         entry.fkey = {KeyName = name}
+        local axisName = TRIGGER_AXIS[entry.name]
+        if axisName then
+            local axisOk, axisFName = pcall(env.FName, axisName)
+            if axisOk and axisFName then entry.axisKey = {KeyName = axisFName} end
+        end
     end
     local ok, held = pcall(inputKeyDown, controller, entry.fkey)
+    if ok and held == true then return true end
+    if entry.axisKey then
+        local aOk, value = pcall(analogKeyState, controller, entry.axisKey)
+        if aOk and type(value) == "number" then
+            return value > (entry.held == true and 0.40 or 0.55)
+        end
+    end
     if ok and type(held) == "boolean" then return held end
 end
 
