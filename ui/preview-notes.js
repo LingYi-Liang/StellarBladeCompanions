@@ -1,5 +1,67 @@
 // Cumulative preview bulletins for local x.y.z-beta-N builds before promotion to stable.
 window.SCPreviewNotes = {
+  "2.3.6": {
+    base: "2.3.5",
+    title: {
+      zh: "同伴受击免疫与防发呆修复、击退与硬直强度衰减、红莲重生去粉光及 R2 热键绑定",
+      en: "Untargetable squad immunity, combat stall elimination, knockback & stagger reduction, Scarlet glow cleanup, and R2 hotkey binding"
+    },
+    added: [
+      [
+        {
+          since: 1,
+          zh: "设置页新增「减弱同伴击退与硬直」开关（默认开启）：大幅降低同伴连招把敌人推远的距离与连续打出硬直的频率，便于伊芙贴身输出并让首领正常出招反击；关闭后恢复原版受击反馈（同场存在敌方同名首领时自动暂停对改招的全局覆盖，避免影响敌方首领招式）。",
+          en: "Added a Reduce companion knockback & stagger toggle in Settings (on by default), preventing companion combos from pushing enemies out of EVE's melee range or stagger-locking Bosses nonstop while preserving full damage and hit effects."
+        }
+      ],
+      [
+        {
+          since: 1,
+          zh: "热键录制支持手柄键位直选面板（含 RT / R2、LT / L2 等双平台标识），并兼容 PlayStation 手柄直连及桌面控制器映射环境。",
+          en: "Added an inline controller button quick-picker during hotkey recording (with Xbox / PlayStation labels including RT / R2 and LT / L2) alongside raw PlayStation pad support."
+        }
+      ]
+    ],
+    adjustments: [
+      [
+        {
+          since: 2,
+          zh: "全链路防卡顿与对象池兼容加固：消除换图还原时的集中查表尖峰、角色复用后阵营免疫漏施、大型首领贴身距离差，以及桌面端配置写入与手柄录制的界面抖动。",
+          en: "End-to-end anti-hitch and object-pool hardening: eliminated map-transition table-restore spikes, preserved targeting immunity across recycled pooled pawns, widened melee opener reach for large Boss capsules, and prevented UI layout shifts or stalls during controller hotkey recording and config saves."
+        }
+      ]
+    ],
+    fixes: [
+      [
+        {
+          since: 1,
+          zh: "彻底修复「同伴不会被攻击」阵营策略失效的问题：开启后为同伴同步施加免伤免受击与禁锁定保护，敌人挥砍不再挂擦或击倒同伴，也绝不会因受击反击而转火同伴。",
+          en: "Fixed Enemies ignore companions still allowing enemy hits or aggro: companions in this mode now receive full hit/damage immunity and lock-on suppression so enemy swings pass harmlessly through them without triggering retaliation aggro."
+        }
+      ],
+      [
+        {
+          since: 1,
+          zh: "彻底修复战斗中同伴与敌人偶发原地站立不动的问题：消除中远距离（26–48 米）追击死区，关闭多人围攻时的路径中断误判，并解除同伴高频打断造成的敌人出招卡死。",
+          en: "Fixed companions and enemies standing still during combat by eliminating the 26–48m chase dead-zone, disabling false broken-path aborts when multiple companions crowd a target, and removing nonstop stagger-lock interruptions."
+        }
+      ],
+      [
+        {
+          since: 1,
+          zh: "修复红莲战败倒地后重新归队时偶发全身持续泛粉红光的问题，并彻底解决兽形渡鸦及各类图鉴角色在解散、换装重刷或离场消失后在地面残留黑烟、粒子光效与循环音效的问题。",
+          en: "Fixed Scarlet occasionally glowing bright pink permanently after rejoining from a defeat, and eliminated lingering smoke, aura particles, and looping audio left on the map after dismissing or reloading Beast Raven and Codex units."
+        }
+      ],
+      [
+        {
+          since: 1,
+          zh: "修复热键菜单无法绑定手柄 R2 键的问题：拦截桌面端将 R2 映射为鼠标左键引发的录制自取消，并修复重载设置后扳机键模拟轴失效的问题。",
+          en: "Fixed being unable to bind R2 in the Hotkeys menu when desktop controller layouts map R2 to left-click, and preserved analog trigger polling across live config reloads."
+        }
+      ]
+    ]
+  },
   "2.3.5": {
     base: "2.3.4",
     title: {

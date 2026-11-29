@@ -11,6 +11,7 @@ local defaults = Config.defaults()
 assert(defaults.default_stance == "retaliate" and defaults.restore_squad == false and defaults.sprint)
 assert(defaults.pass_through == true and Config.parse('{"pass_through":false}').pass_through == false)
 assert(defaults.disable_grabs == true and Config.parse('{"disable_grabs":false}').disable_grabs == false)
+assert(defaults.reduce_impact == true and Config.parse('{"reduce_impact":false}').reduce_impact == false)
 assert(Config.parse('{"native_ai":true}').disable_grabs == true, "upgraded configs without disable_grabs default to grab protection on")
 assert(defaults.notices == true and Config.parse('{"notices":false}').notices == false)
 assert(defaults.tribe_mode == "npc" and not defaults.boss_speed_override and defaults.boss_speed == 500)
@@ -129,7 +130,7 @@ end
 
 for _, input in ipairs({
     "", "{", "null", "[]", "true", "42", '"foo"', '{"default_stance":"attack"}',
-    '{"restore_squad":0}', '{"notices":"true"}', '{"notices":null}', '{"sprint":"false"}', '{"sprint":null}', '{"keys":[]}',
+    '{"restore_squad":0}', '{"reduce_impact":"false"}', '{"reduce_impact":1}', '{"notices":"true"}', '{"notices":null}', '{"sprint":"false"}', '{"sprint":null}', '{"keys":[]}',
     '{"keys":{"keyboard":null}}', '{"keys":{"gamepad":false}}', '{"keys":{"keyboard":{"raven":17}}}',
     '{"keys":{"keyboard":{"raven":"F 5"}}}', '{"keys":{"keyboard":{"raven":"f7"}}}',
     '{"keys":{"gamepad":{"modifier":"Gamepad_DPad_Right"}}}',

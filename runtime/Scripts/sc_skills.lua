@@ -189,6 +189,7 @@ function Skills:advance(job)
             job.rows = data.steps:GetRowNames()
             need(type(job.rows) == "table" and #job.rows > 0, "step row names unavailable")
             job.all, job.groups, job.cursor = {}, {}, 1
+            return
         end
     end
     if job.rows then
@@ -241,6 +242,8 @@ end
 function Skills:prepare(def)
     local key = def.characterRow or def.id
     if self.verified[key] then return self.verified[key] end
+    local now = os.clock()
+    if self.retryAt and now < (self.retryAt[key] or -math.huge) then return {} end
     if not self.task or self.task.key ~= key then
         local names = candidates(def)
         if #names == 0 then self.verified[key] = {}; return self.verified[key] end
@@ -254,16 +257,21 @@ function Skills:prepare(def)
         self.failures[key] = count
         if self.log then self.log:write("skill-audit:" .. def.id, "Skill audit disabled " .. def.id .. ": " .. tostring(result)) end
         if count < 2 then return nil end
+        self.retryAt = self.retryAt or {}
+        self.retryAt[key] = now + 2.0
         return {}
     end
     if result then
         self.task = nil
         if self.failures then self.failures[key] = nil end
+        if self.retryAt then self.retryAt[key] = nil end
     end
     return result
 end
 
 function Skills:audit(def)
+    local key = def.characterRow or def.id
+    if self.retryAt then self.retryAt[key] = nil end
     local result
     repeat result = self:prepare(def) until result
     return result

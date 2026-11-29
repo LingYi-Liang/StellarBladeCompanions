@@ -45,6 +45,7 @@ namespace StellarBladeCompanions
                 { "pass_through", true },
                 { "native_ai", true },
                 { "disable_grabs", true },
+                { "reduce_impact", true },
                 { "notices", true },
                 { "sprint", true },
                 { "tribe_mode", "npc" },

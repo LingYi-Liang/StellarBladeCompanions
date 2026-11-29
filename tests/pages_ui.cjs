@@ -83,16 +83,49 @@ async function checkPages(browser) {
   await page.waitForFunction(() => JSON.parse(localStorage.getItem("stellar-mock-config"))?.keys.keyboard.cycle_stance === "None");
   assert.equal(await cycleKey.locator("kbd").textContent(), "未设置");
 
+  // Controller R2 / RT binding: synthetic left-click from Steam Desktop Layout must not cancel active gamepad recording
+  // or shift any binding button (including Controller modifier) out from under the cursor, and the quick-picker binds RT / R2 directly.
+  await modifier.scrollIntoViewIfNeeded();
+  const modifierBefore = await modifier.boundingBox();
+  await modifier.click();
+  const modifierAfter = await modifier.boundingBox();
+  assert.equal(Math.round(modifierAfter.y), Math.round(modifierBefore.y), "unhiding pad-picker must not shift Controller modifier button");
+  await page.locator("[data-cancel-bind]").click();
+
+  const summonAllPad = page.locator('[data-bind="gamepad:summon_all"]');
+  await summonAllPad.scrollIntoViewIfNeeded();
+  const summonBefore = await summonAllPad.boundingBox();
+  await summonAllPad.click();
+  const summonAfter = await summonAllPad.boundingBox();
+  assert.equal(Math.round(summonAfter.y), Math.round(summonBefore.y), "unhiding pad-picker must not shift combo bind button");
+  assert.equal(await page.locator("[data-pad-picker]").isHidden(), false);
+  await summonAllPad.click();
+  assert.equal(await summonAllPad.getAttribute("aria-pressed"), "true", "re-clicking gamepad bind (Steam R2=LMB) must not cancel recording");
+  await page.locator('[data-pick-pad="Gamepad_RightTrigger"]').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("stellar-mock-config"))?.keys.gamepad.summon_all === "Gamepad_RightTrigger");
+  assert.deepEqual(await summonAllPad.locator("kbd").allTextContents(), ["LB", "RT"]);
+  assert.equal(await page.locator("[data-pad-picker]").isHidden(), true);
+  await page.locator('[data-clear-bind="gamepad:summon_all"]').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("stellar-mock-config"))?.keys.gamepad.summon_all === "None");
+
   await page.locator("#tab-settings").click();
   assert.equal(await page.locator('[data-operation="update"]').isDisabled(), true);
   const restoreSquad = page.getByRole("switch", { name: "恢复上次小队" });
   const passThrough = page.getByRole("switch", { name: "同伴可穿透" });
   const disableGrabs = page.getByRole("switch", { name: "禁用同伴投技" });
+  const reduceImpact = page.getByRole("switch", { name: "减弱同伴击退与硬直" });
   const notices = page.getByRole("switch", { name: "游戏内提示" });
   assert.equal(await restoreSquad.getAttribute("aria-checked"), "false");
   assert.equal(await passThrough.getAttribute("aria-checked"), "true");
   assert.equal(await disableGrabs.getAttribute("aria-checked"), "true");
+  assert.equal(await reduceImpact.getAttribute("aria-checked"), "true");
   assert.equal(await notices.getAttribute("aria-checked"), "true");
+  await reduceImpact.click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("stellar-mock-config"))?.reduce_impact === false);
+  assert.equal(await reduceImpact.getAttribute("aria-checked"), "false");
+  await reduceImpact.click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("stellar-mock-config"))?.reduce_impact === true);
+  assert.equal(await reduceImpact.getAttribute("aria-checked"), "true");
   await disableGrabs.click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem("stellar-mock-config"))?.disable_grabs === false);
   assert.equal(await disableGrabs.getAttribute("aria-checked"), "false");
@@ -107,12 +140,14 @@ async function checkPages(browser) {
   assert.equal(await page.evaluate(() => window.SCConfig.defaults({tribe_mode: "attackable"}).tribe_mode), "npc");
   assert.deepEqual(await page.evaluate(() => {
     const config = window.SCConfig.defaults({
-      companions: {raven: {survival: {regen_rate: 20}}},
-      keys: {keyboard: {raven: "F10", tachy: "f11"}, gamepad: {raven: "Gamepad_FaceButton_Top"}},
+      stale_root_flag: 123,
+      companions: {raven: {stale_comp_flag: true, survival: {regen_rate: 20, stale_surv: 1}}},
+      keys: {keyboard: {raven: "F10", tachy: "f11", stale_key: "F1"}, gamepad: {raven: "Gamepad_FaceButton_Top"}},
     });
     return [config.keys.keyboard.raven, config.keys.keyboard.hold_all, config.keys.gamepad.hold_all,
-      config.companions.raven.survival.regen_rate];
-  }), ["F10", "F12", "Gamepad_FaceButton_Right", 10]);
+      config.companions.raven.survival.regen_rate, "stale_root_flag" in config,
+      "stale_comp_flag" in config.companions.raven, "stale_key" in config.keys.keyboard];
+  }), ["F10", "F12", "Gamepad_FaceButton_Right", 10, false, false, false]);
   await drone.click();
   await restoreSquad.click();
   await page.waitForFunction(() => {
@@ -140,21 +175,21 @@ async function checkPages(browser) {
   await page.locator('[data-operation="install"]').click();
   await page.getByText("已安装 · 2.0.0", { exact: true }).waitFor();
   assert.equal(await page.locator(".aux-bulletin").evaluate(el => el.open), true);
-  assert.equal(await page.locator(".aux-bulletin .bulletin-lead").textContent(), "首领防投技与残血处决保护、手柄全部召唤防崩溃、阵营即时生效及红莲跟随优化");
+  assert.equal(await page.locator(".aux-bulletin .bulletin-lead").textContent(), "同伴免受击与防发呆彻底修复、击退硬直衰减开关、红莲去粉光与地图零特效残留及 R2 热键绑定");
   await page.locator("[data-check-online]").click();
   await page.locator(".aux-offer").waitFor();
-  await page.locator('.aux-offer [data-apply-version="2.3.5"]').click();
-  await page.getByText("已安装 · 2.3.5", { exact: true }).waitFor();
-  assert.match(await page.locator("#brand-sub").textContent(), /v2\.3\.5/);
+  await page.locator('.aux-offer [data-apply-version="2.3.6"]').click();
+  await page.getByText("已安装 · 2.3.6", { exact: true }).waitFor();
+  assert.match(await page.locator("#brand-sub").textContent(), /v2\.3\.6/);
   const history = page.locator(".aux-history");
   await history.locator("> summary").click();
-  await history.locator('[data-apply-version="2.3.5-beta-4"]').click();
-  await page.getByText("已安装 · 2.3.5-beta-4", { exact: true }).waitFor();
-  assert.match(await page.locator("#brand-sub").textContent(), /v2\.3\.5-beta-4 · BETA/);
-  await page.locator(".aux-bulletin .bulletin-sub").getByText("基于正式版 v2.3.4 的内测累积改动", { exact: true }).waitFor();
-  await history.locator('[data-apply-version="2.3.4"]').click();
-  await page.getByText("已安装 · 2.3.4", { exact: true }).waitFor();
-  assert.match(await page.locator("#brand-sub").textContent(), /v2\.3\.4/);
+  await history.locator('[data-apply-version="2.3.6-beta-2"]').click();
+  await page.getByText("已安装 · 2.3.6-beta-2", { exact: true }).waitFor();
+  assert.match(await page.locator("#brand-sub").textContent(), /v2\.3\.6-beta-2 · BETA/);
+  await page.locator(".aux-bulletin .bulletin-sub").getByText("基于正式版 v2.3.5 的内测累积改动", { exact: true }).waitFor();
+  await history.locator('[data-apply-version="2.3.5"]').click();
+  await page.getByText("已安装 · 2.3.5", { exact: true }).waitFor();
+  assert.match(await page.locator("#brand-sub").textContent(), /v2\.3\.5/);
   await page.locator('[name="gamePath"]').fill("D:\\Games\\StellarBlade");
   await page.getByRole("button", { name: "保存目录" }).click();
   await page.getByText("已保存游戏目录。").waitFor();

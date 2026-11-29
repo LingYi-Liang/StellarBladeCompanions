@@ -1,6 +1,39 @@
 // Structured bilingual release bulletins and version history (newest first).
 window.SCChangelog = [
   {
+    version: "2.3.6",
+    date: "2026-11-29T12:42:00+08:00",
+    canSwitch: true,
+    notes: {
+      zh: [
+        "同伴免受击与防发呆彻底修复、击退硬直衰减开关、红莲去粉光与地图零特效残留及 R2 热键绑定",
+        "新增内容",
+        "「设置 → 小队偏好」新增「减弱同伴击退与硬直」开关（默认开启）：大幅降低同伴连招把敌人推远的距离与连续打出硬直的频率，便于伊芙贴身输出并让首领正常出招反击；同场存在敌方同名首领时自动暂停覆盖。",
+        "热键录制新增手柄键位直选面板（含 RT / R2、LT / L2 等双平台标识），支持 PlayStation 手柄直连，录制开启时键位零位移。",
+        "体验调整",
+        "全链路防卡顿加固：换图还原耗时压至约 3 毫秒，客串助战载入零额外扫描，桌面助手配置保存与额外客串列表刷新全程顺滑不吞点击。",
+        "问题修复",
+        "彻底修复「同伴不会被攻击」阵营策略失效的问题：开启后同步施加免伤免受击与禁锁定保护，复生或反复切换均稳定生效，敌人挥砍不再挂擦或转火同伴。",
+        "彻底修复战斗中同伴与敌人偶发原地站立不动的问题：消除 26–48 米追击死区，关闭围攻路径中断误判，扩大大型首领近战起手距离并解除连续打断卡死。",
+        "修复红莲战败重归后偶发全身持续泛粉红光的问题，并彻底清理兽形渡鸦及各类图鉴角色解散或重刷后残留在地面上的黑烟、光效与音效。",
+        "修复热键菜单无法绑定手柄 R2 键（桌面布局映射左键自取消）及重载设置后扳机键失效的问题。"
+      ],
+      en: [
+        "Complete untargetable immunity, combat standstill fixes, knockback & stagger toggle, Scarlet glow & map FX cleanup, and R2 hotkey support",
+        "What's new",
+        "Added Reduce companion knockback & stagger in Settings → Squad preferences (on by default): keeps companion combos from pushing enemies out of EVE's melee range or stagger-locking Bosses nonstop, automatically pausing during mirror Boss fights.",
+        "Added a controller button quick-picker in Hotkeys (including RT / R2 and LT / L2 labels) with raw PlayStation pad support and zero layout shift while recording.",
+        "Adjustments",
+        "End-to-end anti-hitch hardening: cut map-transition restoration down to ~3 ms, removed extra guest load scans, and kept desktop config saves and multi-guest controls responsive without dropped clicks.",
+        "Fixes",
+        "Fixed Enemies ignore companions still allowing enemy hits or aggro: companions now receive persistent hit/damage immunity and lock-on suppression across respawns and live mode switches.",
+        "Fixed companions and enemies standing still during combat by closing the 26–48m pursuit dead-zone, disabling false broken-path aborts in multi-ally melee, widening large-Boss reach, and removing nonstop stagger-locks.",
+        "Fixed Scarlet occasionally glowing bright pink permanently after rejoining from a defeat, and eliminated lingering smoke, aura particles, and looping audio left on the map after dismissing Beast Raven or Codex units.",
+        "Fixed being unable to bind R2 in the Hotkeys menu when desktop controller layouts map R2 to left-click, and preserved trigger polling across live config reloads."
+      ]
+    }
+  },
+  {
     version: "2.3.5",
     date: "2026-11-28T20:58:00+08:00",
     canSwitch: true,

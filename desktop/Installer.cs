@@ -554,7 +554,7 @@ namespace StellarBladeCompanions
 
         static void VerifyStopped(Game game)
         {
-            if (game.Processes().Count != 0)
+            if (game.Processes(true).Count != 0)
                 throw new InvalidOperationException("Close Stellar Blade before installing the companion mod.");
         }
 

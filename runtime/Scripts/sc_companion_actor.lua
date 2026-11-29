@@ -114,9 +114,15 @@ local EXTRA_CAPSULES = {"OverlapBodyCollision", "PhysicsCapsuleCollision"}
 
 local function characterPrimitives(actor, root)
     local list = {root}
+    local rootAddr = address(root)
     for _, field in ipairs(EXTRA_CAPSULES) do
         local comp = Actor.get(actor, field)
-        if Actor.valid(comp) and comp ~= root then list[#list + 1] = comp end
+        if Actor.valid(comp) then
+            local compAddr = address(comp)
+            if (rootAddr and compAddr) and compAddr ~= rootAddr or (not rootAddr and comp ~= root) then
+                list[#list + 1] = comp
+            end
+        end
     end
     return list
 end
@@ -362,7 +368,7 @@ function Actor:resolveClass(def, allowLoad)
     -- Successful availability survives wrapper collection. A later explicit request may retry a miss.
     if available == true then return true end
     local class = lookup(self.env, classPath)
-    if not class and allowLoad and type(self.env.LoadAsset) == "function" then
+    if not class and allowLoad and self.env.LoadAsset ~= nil then
         -- Cooked registries can expose either object name.
         for _, path in ipairs({classPath, (classPath:gsub("_C$", ""))}) do
             pcall(self.env.LoadAsset, path)
@@ -427,7 +433,7 @@ local function reachable(self, pawn, from, to)
     end
     local length = Actor.call(path, "GetPathLength")
     local straight = math.sqrt(Actor.distance2(from, to))
-    return finite(length) and length <= math.max(straight * 3, straight + 600)
+    return finite(length) and length <= math.max(straight * 4, straight + 1200)
 end
 
 local function candidate(self, pawn, ground, x, y)
@@ -459,7 +465,9 @@ end
 
 -- The game's combat lock may be absent on NPCs. Never substitute EVE's lock,
 -- the follow goal or the cosmetic look-at actor. Only positive readbacks can veto.
-local LEASH_IDLE, LEASH_BATTLE = 1800, 3000
+-- COMPANION_CHASE_LIMIT stays strictly inside sc_tree.lua CHASE_RANGE (4800) so a
+-- companion with hasEnemy == true is always within her own SC_MoveEnemy range guard.
+local LEASH_IDLE, LEASH_BATTLE, COMPANION_CHASE_LIMIT = 1800, 3000, 4600
 
 function Actor:lockBarrier(entry, ctx, now, inBattle)
     local actor = entry.actor
@@ -488,6 +496,7 @@ function Actor:lockBarrier(entry, ctx, now, inBattle)
         local from = vector(Actor.call(actor, "GetActorBottomLocation"))
         local to = vector(Actor.call(target, "GetActorBottomLocation"))
         local eveFoot = vector(Actor.call(ctx.pawn, "GetActorBottomLocation")) or Actor.position(ctx.pawn)
+        local actorPos = from or Actor.position(actor)
         local foePos = to or Actor.position(target)
         local maxRange = inBattle and LEASH_BATTLE or LEASH_IDLE
         local actorGrounded = Actor.isGrounded(actor)
@@ -495,6 +504,8 @@ function Actor:lockBarrier(entry, ctx, now, inBattle)
         local verticalLimit = (actorGrounded and targetGrounded) and 400 or 1400
         local refZ = (not actorGrounded and Actor.isGrounded(ctx.pawn) and eveFoot and eveFoot.Z) or (from and from.Z)
         if eveFoot and foePos and (foePos.X - eveFoot.X)^2 + (foePos.Y - eveFoot.Y)^2 > maxRange^2 then
+            reason = "leash"
+        elseif actorPos and foePos and (foePos.X - actorPos.X)^2 + (foePos.Y - actorPos.Y)^2 > COMPANION_CHASE_LIMIT^2 then
             reason = "leash"
         elseif refZ and to and math.abs(refZ - to.Z) > verticalLimit then
             reason = "floor"
@@ -520,7 +531,8 @@ function Actor:lockBarrier(entry, ctx, now, inBattle)
                 if navBlocked then
                     blockedSample = true
                     entry.obstructedAt = entry.obstructedAt or now
-                    if now - entry.obstructedAt >= 0.5 then reason = "obstructed" end
+                    local hold = inBattle and 1.5 or 0.5
+                    if now - entry.obstructedAt >= hold then reason = "obstructed" end
                 end
             end
         elseif from and to and actorGrounded and targetGrounded then
@@ -644,14 +656,18 @@ function Actor:teleport(entry, ctx, offscreen)
     return true, "ok", true
 end
 
-local function spawnWatcher(self, path)
+local function spawnWatcher(self, path, skipLookup)
     local watcher = self.spawnWatchers[path]
     if not watcher or watcher.unhooked then
-        if type(self.env.NotifyOnNewObject) ~= "function" then return nil end
+        if self.env.NotifyOnNewObject == nil then return nil end
         -- NotifyOnNewObject is a void native hook that ignores unloaded Blueprint paths;
         -- verify non-base Blueprint classes are loaded in memory before registering.
-        if path ~= "/Script/SB.SBCharacter" and type(self.env.StaticFindObject) == "function"
-            and not lookup(self.env, path) then return nil end
+        if path ~= "/Script/SB.SBCharacter" and self.env.StaticFindObject ~= nil then
+            if skipLookup or (self.classes[path] ~= true and not lookup(self.env, path)) then
+                return nil
+            end
+            self.classes[path] = true
+        end
         -- UE4SS supplies no hook IDs for this API. Keep one dispatcher per class,
         -- using the same registry across soft reloads; a closed buffer ignores events.
         watcher = watcher or {buffers = {}, activeCount = 0}
@@ -668,14 +684,14 @@ local function spawnWatcher(self, path)
     return watcher
 end
 
-function Actor:watchSpawn(def, point)
-    local watcher = spawnWatcher(self, def.classPath)
+function Actor:watchSpawn(def, point, skipLookup)
+    local watcher = spawnWatcher(self, def.classPath, skipLookup)
     -- Never fall back to /Script/SB.SBCharacter for Squad Blueprints: UE4's FAsyncLoadingThread
     -- constructs unloaded character CDOs off the game thread, and NotifyOnNewObject on the base
     -- class would enter the Lua VM concurrently with game-thread polling or asset streaming.
     -- Unloaded Squad Blueprints have def.className and are claimed safely on the game thread via scan.
     if not watcher and def.classPath ~= "/Script/SB.SBCharacter"
-        and def.className and type(self.env.FindAllOf) == "function" then
+        and def.className and self.env.FindAllOf ~= nil then
         watcher = self.spawnWatchers[def.classPath]
         if not watcher then
             watcher = {buffers = {}, activeCount = 0, unhooked = true}
@@ -790,11 +806,33 @@ function Actor.hasStoryTag(object)
 end
 Actor.hasForeignTag = Actor.hasStoryTag
 
+local function unwrapParam(value)
+    local luaType = type(value)
+    if luaType == "userdata" or luaType == "table" then
+        local okType, kind = pcall(invoke, value, "type")
+        if okType and (kind == "RemoteUnrealParam" or kind == "LocalUnrealParam") then
+            local okGet, inner = pcall(invoke, value, "get")
+            if okGet then return inner end
+        end
+    end
+    return value
+end
+
+local function validOr(primary, fallback)
+    primary = unwrapParam(primary)
+    if Actor.valid(primary) then return primary end
+    fallback = unwrapParam(fallback)
+    if Actor.valid(fallback) then return fallback end
+    return nil
+end
+
 function Actor.matchesCharacter(object, def, stances, checkStance)
     if not Actor.valid(object) or Actor.hasStoryTag(object) then return false end
     local ok, matched = pcall(function()
-        local info = object.BroadcastSpawnInfo
-        local id = info and info.CharacterDataId
+        local info = unwrapParam(object.BroadcastSpawnInfo)
+        local infoOk = type(info) == "table"
+            or (Actor.valid(info) and Actor.call(info, "IsMappedToObject") ~= false)
+        local id = infoOk and info.CharacterDataId or nil
         if def.characterId and type(id) == "number" and id ~= 0 and id ~= def.characterId then return false end
         if checkStance and stances and (type(id) ~= "number" or id == 0) then
             local current = Actor.call(object, "GetCurrentStanceName")
@@ -822,6 +860,9 @@ end
 local function mark(object, tag, tribe, env)
     if Actor.tribe(object) ~= tribe then return false, "spawn_tribe_mismatch" end
     local tags = object.Tags
+    if not tags or (type(tags) ~= "table" and not Actor.valid(tags)) then
+        return false, "tags_unavailable"
+    end
     local count = type(tags.GetArrayNum) == "function" and tags:GetArrayNum() or #tags
     local slot = count + 1
     for index = 1, count do
@@ -846,10 +887,10 @@ function Actor:mark(object, uid, tribe)
 end
 
 function Actor:unmark(object, uid)
-    if not Actor.valid(object) or type(self.env.FName) ~= "function" then return end
+    if not Actor.valid(object) or not self.env or self.env.FName == nil then return end
     pcall(function()
         local tags = object.Tags
-        if not tags then return end
+        if not tags or (type(tags) ~= "table" and not Actor.valid(tags)) then return end
         local expected = uid and (Actor.tagPrefix .. uid) or nil
         local count = type(tags.GetArrayNum) == "function" and tags:GetArrayNum() or #tags
         for index = 1, count do
@@ -866,8 +907,167 @@ function Actor.stop(object, reason)
     return ok and result ~= false
 end
 
-function Actor.destroy(object)
+local PAWN_CLASS_PATH = "/Script/Engine.Pawn"
+local WORLD_SETTINGS_CLASS_PATH = "/Script/Engine.WorldSettings"
+local cachedPawnClass, cachedWorldSettingsClass
+local pawnClassLookedUp, worldSettingsClassLookedUp = false, false
+
+local function shortObjectName(object)
+    if not Actor.valid(object) then return nil end
+    local fname = Actor.call(object, "GetFName")
+    if type(fname) == "string" and fname ~= "" then return fname end
+    if fname ~= nil then
+        local ok, text = pcall(invoke, fname, "ToString")
+        if ok and type(text) == "string" and text ~= "" then return text end
+    end
+end
+
+-- Fast O(1) class-chain check via GetClass() -> GetSuperStruct() (zero StaticFindObject scan!),
+-- falling back to negatively-cached StaticFindObject + IsA only when GetClass is absent in unit mocks.
+local function isObjectOfEngineClass(object, className, classPath, env, isPawnCheck)
+    if not Actor.valid(object) then return false end
+    local cls = Actor.call(object, "GetClass")
+    if Actor.valid(cls) then
+        local cur = cls
+        for _ = 1, 10 do
+            if not Actor.valid(cur) then break end
+            if shortObjectName(cur) == className then return true end
+            cur = Actor.call(cur, "GetSuperStruct")
+        end
+        return false
+    end
+    local scope = env or _G
+    if not scope or scope.StaticFindObject == nil then return false end
+    local targetClass
+    if isPawnCheck then
+        if not Actor.valid(cachedPawnClass) and not pawnClassLookedUp then
+            pawnClassLookedUp = true
+            cachedPawnClass = lookup(scope, classPath)
+        end
+        targetClass = cachedPawnClass
+    else
+        if not Actor.valid(cachedWorldSettingsClass) and not worldSettingsClassLookedUp then
+            worldSettingsClassLookedUp = true
+            cachedWorldSettingsClass = lookup(scope, classPath)
+        end
+        targetClass = cachedWorldSettingsClass
+    end
+    return Actor.valid(targetClass) and Actor.call(object, "IsA", targetClass) == true
+end
+
+local function unwrapWeakObject(item)
+    item = unwrapParam(item)
+    if Actor.valid(item) then return item end
+    if item ~= nil then
+        local ok, resolved = pcall(invoke, item, "Get")
+        if ok then
+            resolved = unwrapParam(resolved)
+            if Actor.valid(resolved) then return resolved end
+        end
+    end
+end
+
+local function releaseExternalComponent(comp)
+    comp = unwrapParam(comp)
+    if not Actor.valid(comp) then return false end
+    Actor.invoke(comp, "Stop")
+    Actor.invoke(comp, "DeactivateImmediate")
+    Actor.invoke(comp, "Deactivate")
+    Actor.invoke(comp, "SetRenderingEnabled", false)
+    Actor.invoke(comp, "SetVisibility", false, true)
+    Actor.invoke(comp, "SetHiddenInGame", true, true)
+    Actor.invoke(comp, "ReleaseToPool")
+    if Actor.call(comp, "IsVisible") == true or Actor.call(comp, "IsActive") == true then
+        Actor.invoke(comp, "K2_DestroyComponent", comp)
+    end
+    return true
+end
+
+-- Shift Up spawns character body auras (e.g. M_RavenBeast NS_A_BaseFX_1), looping audio, and Show
+-- decals with Outer = WorldSettings attached under RootComponent/Mesh, or registered in
+-- RegisterFXSystemArray / MeshInfoList.OriginFXSystemArray. K2_DestroyActor alone detaches them
+-- and leaves active VFX floating on the map forever; release them explicitly before destruction.
+function Actor.releaseExternalComponents(object, env)
+    if not Actor.valid(object) then return 0 end
+    local ownAddr = address(object)
+    local released, visitedCount = 0, 0
+    local visited = {}
+
+    local function walkScene(comp, depth)
+        comp = unwrapParam(comp)
+        if not Actor.valid(comp) or depth > 5 or visitedCount >= 128 then return end
+        local key = address(comp) or comp
+        if visited[key] then return end
+        visited[key] = true
+        visitedCount = visitedCount + 1
+        local n = Actor.call(comp, "GetNumChildrenComponents")
+        if type(n) ~= "number" or n <= 0 then return end
+        for idx = math.min(n, 96) - 1, 0, -1 do
+            local child = unwrapParam(Actor.call(comp, "GetChildComponent", idx))
+            if Actor.valid(child) then
+                walkScene(child, depth + 1)
+                local owner = unwrapParam(Actor.call(child, "GetOwner"))
+                local ownerValid = Actor.valid(owner)
+                local ownerAddr = ownerValid and address(owner) or nil
+                local external = not ownerValid or (ownAddr ~= nil and ownerAddr ~= ownAddr) or (ownAddr == nil and owner ~= object)
+                if external then
+                    local isOtherPawn = ownerValid and isObjectOfEngineClass(owner, "Pawn", PAWN_CLASS_PATH, env, true)
+                    if not isOtherPawn then
+                        releaseExternalComponent(child)
+                        released = released + 1
+                        if ownerValid and not isObjectOfEngineClass(owner, "WorldSettings", WORLD_SETTINGS_CLASS_PATH, env, false) then
+                            local attachParent = unwrapParam(Actor.call(owner, "GetAttachParentActor"))
+                            local parentMatches = Actor.valid(attachParent)
+                                and ((ownAddr ~= nil and address(attachParent) == ownAddr) or attachParent == object)
+                            if parentMatches then
+                                Actor.invoke(owner, "SetActorHiddenInGame", true)
+                                Actor.invoke(owner, "K2_DestroyActor")
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    walkScene(Actor.call(object, "K2_GetRootComponent"), 1)
+
+    pcall(function()
+        local reg = unwrapParam(Actor.get(object, "RegisterFXSystemArray"))
+        if reg and (type(reg) == "table" or Actor.valid(reg)) then
+            local count = type(reg.GetArrayNum) == "function" and reg:GetArrayNum() or #reg
+            for i = 1, math.min(count or 0, 32) do
+                local fx = unwrapWeakObject(reg[i])
+                if fx and releaseExternalComponent(fx) then released = released + 1 end
+            end
+        end
+    end)
+
+    pcall(function()
+        local infoList = unwrapParam(Actor.get(object, "MeshInfoList"))
+        if infoList and (type(infoList) == "table" or Actor.valid(infoList)) then
+            local infoCount = type(infoList.GetArrayNum) == "function" and infoList:GetArrayNum() or #infoList
+            for i = 1, math.min(infoCount or 0, 16) do
+                local item = unwrapParam(infoList[i])
+                local itemOk = type(item) == "table" or (Actor.valid(item) and Actor.call(item, "IsMappedToObject") ~= false)
+                local fxArr = itemOk and unwrapParam(item.OriginFXSystemArray) or nil
+                if fxArr and (type(fxArr) == "table" or Actor.valid(fxArr)) then
+                    local fxCount = type(fxArr.GetArrayNum) == "function" and fxArr:GetArrayNum() or #fxArr
+                    for j = 1, math.min(fxCount or 0, 16) do
+                        local fx = unwrapWeakObject(fxArr[j])
+                        if fx and releaseExternalComponent(fx) then released = released + 1 end
+                    end
+                end
+            end
+        end
+    end)
+
+    return released
+end
+
+function Actor.destroy(object, env)
     if not Actor.valid(object) then return true end
+    Actor.releaseExternalComponents(object, env)
     local ok, result = Actor.invoke(object, "K2_DestroyActor")
     return ok and result ~= false
 end
@@ -886,7 +1086,7 @@ local SCARLET_COAT_MATERIALS = {MI_CH_M_NA_961_03 = true}
 
 local function resolveMaterialSlots(mesh, env, slotNames, materialSet)
     local slots, seen = {}, {}
-    if env and type(env.FName) == "function" then
+    if env and env.FName ~= nil then
         for _, slotName in ipairs(slotNames) do
             local ok, fname = pcall(env.FName, slotName)
             local idx = ok and fname and Actor.call(mesh, "GetMaterialIndex", fname)
@@ -919,7 +1119,7 @@ end
 function Actor.setScarletHatHidden(object, hidden, env, state)
     local hide = hidden == true
     if not hide and (not state or not state.hidden) then return true end
-    local mesh = Actor.get(object, "Mesh") or Actor.call(object, "GetSBSkeletalMeshComponent", 0)
+    local mesh = validOr(Actor.get(object, "Mesh"), Actor.call(object, "GetSBSkeletalMeshComponent", 0))
     if not Actor.valid(mesh) then return true, "mesh_unavailable" end
     local lods = Actor.call(mesh, "GetNumLODs")
     if type(lods) ~= "number" or lods < 1 then lods = 1 elseif lods > 8 then lods = 8 end
@@ -951,7 +1151,217 @@ function Actor.setScarletHatHidden(object, hidden, env, state)
     return true
 end
 
-function Actor.visibility(object, hidden)
+local function objectNameText(object)
+    if not Actor.valid(object) then return nil end
+    local fname = Actor.call(object, "GetFName")
+    if type(fname) == "string" and fname ~= "" then return fname end
+    if fname ~= nil then
+        local ok, text = pcall(invoke, fname, "ToString")
+        if ok and type(text) == "string" and text ~= "" then return text end
+    end
+    local full = Actor.call(object, "GetFullName")
+    if type(full) == "string" and full ~= "" then return full end
+end
+
+local function materialHasToken(material, tokens)
+    local cur = material
+    for _ = 1, 4 do
+        if not Actor.valid(cur) then return false end
+        local name = objectNameText(cur)
+        if name then
+            for _, token in ipairs(tokens) do
+                if name:find(token, 1, true) then return true end
+            end
+        end
+        cur = Actor.get(cur, "Parent")
+    end
+    return false
+end
+
+local SCARLET_TRANS_TOKENS = {"ScarletMAT_Trans"}
+local SCARLET_GLOW_DECAL_TOKENS = {"ObjDecal_RimLight", "ObjDecal_Blink", "MI_D_ObjDecal"}
+local SCARLET_DEFAULT_EMISSIVE = 3.0
+local DECAL_CLASS_PATH = "/Script/Engine.DecalComponent"
+local cachedDecalClass
+local decalClassLookedUp = false
+
+local function arrayCount(arr)
+    arr = unwrapParam(arr)
+    if type(arr) == "table" then
+        return type(arr.GetArrayNum) == "function" and arr:GetArrayNum() or #arr, arr
+    end
+    if Actor.valid(arr) and type(arr.GetArrayNum) == "function" then
+        return arr:GetArrayNum(), arr
+    end
+    return nil, nil
+end
+
+local function findOriginMaterials(object, mesh)
+    for _, owner in ipairs({mesh, object}) do
+        local direct = unwrapParam(Actor.get(owner, "OriginMaterials"))
+        local count, validArr = arrayCount(direct)
+        if count and count > 0 then return validArr, count end
+    end
+    local infoList = unwrapParam(Actor.get(object, "MeshInfoList"))
+    local listCount, validList = arrayCount(infoList)
+    if not listCount or listCount <= 0 then return nil, 0 end
+    local meshAddr = address(mesh)
+    local fallbackArr, fallbackCount
+    local ok, foundArr, foundCount = pcall(function()
+        for i = 1, math.min(listCount, 8) do
+            local entry = unwrapParam(validList[i])
+            local entryOk = type(entry) == "table" or (Actor.valid(entry) and Actor.call(entry, "IsMappedToObject") ~= false)
+            if entryOk then
+                local originsCount, originsArr = arrayCount(entry.OriginMaterials)
+                if originsCount and originsCount > 0 then
+                    local comp = unwrapParam(entry.MeshComponent)
+                    local compAddr = Actor.valid(comp) and address(comp) or nil
+                    if (meshAddr and compAddr and compAddr == meshAddr) or (not meshAddr and comp == mesh) then
+                        return originsArr, originsCount
+                    end
+                    if not fallbackArr and (entry.MeshSlot == 0 or i == 1) then
+                        fallbackArr, fallbackCount = originsArr, originsCount
+                    end
+                end
+            end
+        end
+    end)
+    if ok and foundArr then return foundArr, foundCount end
+    return fallbackArr, fallbackCount or 0
+end
+
+local function cleanGlowDecal(decal)
+    decal = unwrapParam(decal)
+    if not Actor.valid(decal) then return end
+    local decalMat = validOr(Actor.call(decal, "GetDecalMaterial"), Actor.get(decal, "DecalMaterial"))
+    if materialHasToken(decalMat, SCARLET_GLOW_DECAL_TOKENS) then
+        Actor.invoke(decal, "SetVisibility", false, false)
+        Actor.invoke(decal, "SetHiddenInGame", true, false)
+        Actor.invoke(decal, "K2_DestroyComponent", decal)
+    end
+end
+
+-- Pooled CH_M_NA_961 instances that died mid-skill (BlinkCut, BlinkCombo, KickStamp, AreaSlash,
+-- Swing) can retain aborted Show artifacts: pink rimlight/blink UDecalComponents, elevated
+-- EmissiveBright (> stock 3.0), or temporary MI_D_ScarletMAT_Trans_01 slot swaps.
+-- Clean them on retire and reclaim (note: UE4SS FName is callable userdata, so check ~= nil).
+function Actor.cleanScarletVisuals(object, env)
+    if not Actor.valid(object) then return false end
+    local mesh = validOr(Actor.get(object, "Mesh"), Actor.call(object, "GetSBSkeletalMeshComponent", 0))
+    if env and env.FName ~= nil then
+        local ok, emissive = pcall(env.FName, "EmissiveBright")
+        if ok and emissive then
+            local current = Actor.call(object, "GetGlobalMaterialScalarParameterValue", emissive)
+            if type(current) == "number" and current > SCARLET_DEFAULT_EMISSIVE + 0.01 then
+                Actor.invoke(object, "SetGlobalMaterialScalarParameterValue", emissive, SCARLET_DEFAULT_EMISSIVE)
+                if Actor.valid(mesh) then
+                    Actor.invoke(mesh, "SetScalarParameterValueOnMaterials", emissive, SCARLET_DEFAULT_EMISSIVE)
+                end
+            end
+        end
+    end
+    if not Actor.valid(mesh) then return true end
+    local slotCount = Actor.call(mesh, "GetNumMaterials")
+    if type(slotCount) == "number" and slotCount > 0 then
+        local origins, originsCount = findOriginMaterials(object, mesh)
+        local limit = math.min(slotCount, 32)
+        for idx = 0, limit - 1 do
+            local currentMat = unwrapParam(Actor.call(mesh, "GetMaterial", idx))
+            if materialHasToken(currentMat, SCARLET_TRANS_TOKENS) and origins and idx + 1 <= originsCount then
+                local okItem, candidate = pcall(function() return unwrapParam(origins[idx + 1]) end)
+                if okItem and Actor.valid(candidate) then
+                    Actor.invoke(mesh, "SetMaterial", idx, candidate)
+                end
+            end
+        end
+    end
+    local decalQueried = false
+    if env and env.StaticFindObject ~= nil then
+        if not Actor.valid(cachedDecalClass) and not decalClassLookedUp then
+            decalClassLookedUp = true
+            cachedDecalClass = lookup(env, DECAL_CLASS_PATH)
+        end
+        if Actor.valid(cachedDecalClass) then
+            local ok, decals = Actor.invoke(object, "K2_GetComponentsByClass", cachedDecalClass)
+            if ok and decals then
+                local count, validDecals = arrayCount(decals)
+                if count then
+                    decalQueried = true
+                    pcall(function()
+                        for i = 1, math.min(count, 32) do
+                            cleanGlowDecal(validDecals[i])
+                        end
+                    end)
+                end
+            end
+        end
+    end
+    if not decalQueried then
+        local childCount = Actor.call(mesh, "GetNumChildrenComponents")
+        if type(childCount) == "number" and childCount > 0 then
+            for idx = 0, math.min(childCount, 64) - 1 do
+                cleanGlowDecal(Actor.call(mesh, "GetChildComponent", idx))
+            end
+        end
+    end
+    return true
+end
+
+function Actor.setUntargetableFlag(object, untargetable, state)
+    if not Actor.valid(object) then return false end
+    local flag = untargetable == true
+    if flag then
+        if state and not state.applied then
+            local current = Actor.get(object, "bDisableLockonTarget")
+            if type(current) == "boolean" then state.savedDisableLockon = current end
+        end
+        pcall(function() object.bDisableLockonTarget = true end)
+        if state then state.applied = true end
+    elseif state and state.applied then
+        local original = type(state.savedDisableLockon) == "boolean" and state.savedDisableLockon or false
+        pcall(function() object.bDisableLockonTarget = original end)
+        state.applied, state.savedDisableLockon = nil, nil
+    end
+    return true
+end
+
+local function syncExternalSceneVisibility(object, hidden, env)
+    if not Actor.valid(object) then return end
+    local ownAddr = address(object)
+    local show = not hidden
+    local visited, visitedCount = {}, 0
+    local function walk(comp, depth)
+        comp = unwrapParam(comp)
+        if not Actor.valid(comp) or depth > 4 or visitedCount >= 128 then return end
+        local key = address(comp) or comp
+        if visited[key] then return end
+        visited[key] = true
+        visitedCount = visitedCount + 1
+        local n = Actor.call(comp, "GetNumChildrenComponents")
+        if type(n) ~= "number" or n <= 0 then return end
+        for idx = 0, math.min(n, 96) - 1 do
+            local child = unwrapParam(Actor.call(comp, "GetChildComponent", idx))
+            if Actor.valid(child) then
+                walk(child, depth + 1)
+                local owner = unwrapParam(Actor.call(child, "GetOwner"))
+                local ownerValid = Actor.valid(owner)
+                local ownerAddr = ownerValid and address(owner) or nil
+                local external = not ownerValid or (ownAddr ~= nil and ownerAddr ~= ownAddr) or (ownAddr == nil and owner ~= object)
+                if external then
+                    local isOtherPawn = ownerValid and isObjectOfEngineClass(owner, "Pawn", PAWN_CLASS_PATH, env, true)
+                    if not isOtherPawn then
+                        Actor.invoke(child, "SetRenderingEnabled", show)
+                        Actor.invoke(child, "SetHiddenInGame", hidden, false)
+                        Actor.invoke(child, "SetVisibility", show, false)
+                    end
+                end
+            end
+        end
+    end
+    walk(Actor.call(object, "K2_GetRootComponent"), 1)
+end
+
+function Actor.visibility(object, hidden, env)
     local called, result = Actor.invoke(object, "SetActorHiddenInGame", hidden)
     local collisionCalled, collisionResult = Actor.invoke(object, "SetActorEnableCollision", not hidden, false)
     if not called or result == false then return false, "visibility_failed" end
@@ -959,6 +1369,7 @@ function Actor.visibility(object, hidden)
     local enabled = Actor.call(object, "GetActorEnableCollision")
     if enabled ~= (not hidden) then return false, "collision_failed" end
     if Actor.hidden(object) ~= hidden then return false, "visibility_failed" end
+    syncExternalSceneVisibility(object, hidden, env)
     return true
 end
 

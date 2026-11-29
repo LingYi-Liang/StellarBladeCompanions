@@ -71,6 +71,7 @@ namespace StellarBladeCompanions
         readonly object processCacheLock = new object();
         HashSet<int> cachedPids = new HashSet<int>();
         int lastFullScanTick;
+        bool hasScannedProcesses;
 
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern IntPtr OpenProcess(int desiredAccess, bool inheritHandle, int processId);
@@ -109,43 +110,60 @@ namespace StellarBladeCompanions
             }
         }
 
-        public HashSet<int> Processes()
+        public HashSet<int> Processes(bool forceFresh = false)
         {
             int now = Environment.TickCount;
-            lock (processCacheLock)
+            if (!forceFresh)
             {
-                if (cachedPids.Count > 0 && unchecked((uint)(now - lastFullScanTick)) < 3000u)
+                lock (processCacheLock)
                 {
-                    var stillRunning = new HashSet<int>();
-                    foreach (int pid in cachedPids)
+                    if (hasScannedProcesses)
                     {
-                        if (MatchesRunningGame(pid, true)) stillRunning.Add(pid);
-                    }
-                    if (stillRunning.Count > 0)
-                    {
-                        cachedPids = stillRunning;
-                        return new HashSet<int>(stillRunning);
+                        uint ttl = cachedPids.Count > 0 ? 3000u : 1500u;
+                        if (unchecked((uint)(now - lastFullScanTick)) < ttl)
+                        {
+                            if (cachedPids.Count == 0) return new HashSet<int>();
+                            var stillRunning = new HashSet<int>();
+                            foreach (int pid in cachedPids)
+                            {
+                                if (MatchesRunningGame(pid, true)) stillRunning.Add(pid);
+                            }
+                            if (stillRunning.Count > 0)
+                            {
+                                cachedPids = stillRunning;
+                                return new HashSet<int>(stillRunning);
+                            }
+                        }
                     }
                 }
             }
 
             var result = new HashSet<int>();
-            foreach (var process in Process.GetProcessesByName(Shipping))
+            Process[] processes = null;
+            try { processes = Process.GetProcessesByName(Shipping); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            if (processes != null)
             {
-                using (process)
+                foreach (var process in processes)
                 {
-                    try
+                    using (process)
                     {
-                        if (MatchesRunningGame(process.Id, false))
-                            result.Add(process.Id);
+                        try
+                        {
+                            if (MatchesRunningGame(process.Id, false))
+                                result.Add(process.Id);
+                        }
+                        catch (InvalidOperationException) { }
+                        catch (System.ComponentModel.Win32Exception) { }
                     }
-                    catch (InvalidOperationException) { }
                 }
             }
             lock (processCacheLock)
             {
                 cachedPids = new HashSet<int>(result);
                 lastFullScanTick = now;
+                hasScannedProcesses = true;
             }
             return result;
         }

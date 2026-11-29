@@ -220,12 +220,17 @@ namespace StellarBladeCompanions
             Require(Equals(RuntimeConfig.Defaults()["disable_grabs"], true)
                 && RuntimeConfig.TryValidate(Object("disable_grabs", false), out normalized, out reason)
                 && Equals(normalized["disable_grabs"], false), "disable_grabs validation failed.");
+            Require(Equals(RuntimeConfig.Defaults()["reduce_impact"], true)
+                && RuntimeConfig.TryValidate(Object("reduce_impact", false), out normalized, out reason)
+                && Equals(normalized["reduce_impact"], false), "reduce_impact validation failed.");
             foreach (var invalid in new object[] { "true", 1, null })
             {
                 Require(!RuntimeConfig.TryValidate(Object("pass_through", invalid), out normalized, out reason)
                     && reason == "pass_through", "A non-boolean pass_through was accepted.");
                 Require(!RuntimeConfig.TryValidate(Object("disable_grabs", invalid), out normalized, out reason)
                     && reason == "disable_grabs", "A non-boolean disable_grabs was accepted.");
+                Require(!RuntimeConfig.TryValidate(Object("reduce_impact", invalid), out normalized, out reason)
+                    && reason == "reduce_impact", "A non-boolean reduce_impact was accepted.");
                 Require(!RuntimeConfig.TryValidate(Object("notices", invalid), out normalized, out reason)
                     && reason == "notices", "A non-boolean notices preference was accepted.");
             }

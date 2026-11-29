@@ -10,9 +10,9 @@ local guests = {
 }
 local installs = {}
 local tree = {}
-function tree.install(actor, definition, stance, uid, skills, untargetable)
+function tree.install(actor, definition, stance, uid, skills, untargetable, reduceImpact)
     installs[#installs + 1] = {actor = actor, id = definition.id, stance = stance, uid = uid,
-        form = definition.form, skills = skills, untargetable = untargetable}
+        form = definition.form, skills = skills, untargetable = untargetable, reduceImpact = reduceImpact}
     assert(stance == "passive" or #skills > 0)
     assert(actor.rowIsRestored(), "CharacterTable must be restored before starting the tree")
     if actor.onInstall then actor.onInstall() end
@@ -1655,6 +1655,15 @@ do
     assert(not oldRaven:IsValid(), "previous NPC-tribe pawn must be dismissed")
     assert(f6.manager.entries.raven.tribeMode == "drone" and f6.manager.entries.raven.actor:IsValid())
     assert(f6.requests[#f6.requests].tribe == "Drone" and installs[#installs].untargetable == true)
+    assert(f6.manager.entries.raven.actor.bDisableLockonTarget == true)
+
+    -- Toggling reduce_impact live re-installs combat trees with updated reduceImpact flag.
+    f6.manager:configure(Config.parse('{"tribe_mode":"drone","default_stance":"assist","reduce_impact":true}'))
+    for now = 1250, 1400, 50 do f6:tick(now) end
+    assert(installs[#installs].reduceImpact == true)
+    f6.manager:configure(Config.parse('{"tribe_mode":"drone","default_stance":"assist","reduce_impact":false}'))
+    for now = 1450, 1600, 50 do f6:tick(now) end
+    assert(installs[#installs].reduceImpact == false)
 end
 
 print("companion commands ok")

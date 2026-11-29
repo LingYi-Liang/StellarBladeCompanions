@@ -13,21 +13,21 @@ local expected = {
 
 local expectedCombat = {
     tachy = {
-        approach = 180, range = 480, cooldown = 5, dash = "SlashChain",
+        approach = 180, range = 580, cooldown = 5, dash = "SlashChain",
         groups = {
             {55, "LightAttack01 LightAttack02 LightAttack03 LightAttack04"},
             {45, "StrongAttack01 StrongAttack02 StrongAttack03"},
         },
     },
     raven = {
-        approach = 200, range = 520, cooldown = 5, dash = "ChaseCombo",
+        approach = 200, range = 640, cooldown = 5, dash = "ChaseCombo",
         groups = {
             {20, "SlashCombo"}, {20, "SlashChainCombo"}, {20, "BurstSpinCombo"},
             {15, "BurstAreaSlash"}, {15, "MoveCombo"}, {10, "SlashChain"},
         },
     },
     scarlet = {
-        approach = 200, range = 520, cooldown = 4, dash = "SwingApproach",
+        approach = 200, range = 640, cooldown = 4, dash = "SwingApproach",
         groups = {
             {15, "SwingCombo"}, {15, "SwingTriple"}, {12, "AreaCombo"}, {12, "BlinkCombo"},
             {10, "AreaSlash"}, {10, "BlinkCut"}, {8, "AirDashCut"}, {6, "JumpStampSlash"},
@@ -74,7 +74,7 @@ for _, id in ipairs(roster.order) do
         assert(#group.skills == step)
     end
     assert(combat.dash.skill == prefix .. config.dash and combat.dash.min_range == config.range)
-    assert(combat.dash.max_range == 900 and combat.dash.cooldown == config.cooldown and combat.dash.first_delay == 0.5)
+    assert(combat.dash.max_range == 1000 and combat.dash.cooldown == config.cooldown and combat.dash.first_delay == 0.5)
 end
 
 local infected = assert(roster.select("tachy", "infected"))
@@ -91,7 +91,7 @@ for _, def in ipairs({infected, beast}) do
     assert(def.experimental and def.classUnconfirmed == false and def.boss and def.dlc == false and #def.skills >= 8)
     assert(def.name.zh ~= default.name.zh and def.name.en ~= default.name.en)
     assert(def.slotAngle == default.slotAngle and def.runSpeed >= 560 and def.catchSpeed >= 780)
-    assert(def.combat and #def.combat.groups == 4 and def.combat.dash and def.combat.dash.max_range == 900)
+    assert(def.combat and #def.combat.groups == 4 and def.combat.dash and def.combat.dash.max_range == 1000)
 end
 assert(#roster.scarlet.forms == 1 and roster.select("scarlet").boss)
 assert(roster.select("raven").boss and not roster.select("tachy").boss)

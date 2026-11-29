@@ -211,40 +211,57 @@
     function renderExtraGuests(snap, extras) {
       if (!squadExtra) return;
       squadExtra.hidden = extras.length === 0;
-      const key = JSON.stringify([api.language(), Boolean(pending), canCommand(snap, "dismiss_guest"),
-        canCommand(snap, "set_guest_combat"), extras]);
-      if (extraKey === key) return;
-      extraKey = key;
       if (!extras.length) {
-        squadExtra.innerHTML = "";
+        if (extraKey !== "") {
+          extraKey = "";
+          squadExtra.innerHTML = "";
+        }
         return;
       }
+      const structKey = JSON.stringify([api.language(), extras.map(item => [
+        item.id || "", item.row || "", Boolean(item.canFight), item.state === "spawning", item.combatReason || ""
+      ])]);
       const canDismiss = !pending && canCommand(snap, "dismiss_guest");
       const canCombat = !pending && canCommand(snap, "set_guest_combat");
-      squadExtra.innerHTML = extras.map(item => {
+      if (extraKey !== structKey) {
+        extraKey = structKey;
+        squadExtra.innerHTML = extras.map(item => {
+          const displayName = guestName(item.row);
+          const showMode = item.canFight === true && item.state !== "spawning";
+          const showNote = item.canFight === false && item.state !== "spawning";
+          const noteText = item.combatReason === "tree_unavailable"
+            ? t("只跟随（暂无法参战）", "Follow only (combat unavailable)") : t(...followOnly);
+          return `<div class="unit guest-extra-item" data-on="1" data-guest-slot="${html(item.id || "")}">
+            <div class="who"><b>${html(displayName)}</b><span class="state"></span>
+              ${showNote ? `<small class="guest-combat-note">${html(noteText)}</small>` : ""}</div>
+            <div class="unit-actions">
+              ${showMode ? `<div class="seg guest-combat" role="group" aria-label="${html(t("客串行动", "Guest behavior"))}">
+                <button type="button" data-extra-fight="true" data-guest-id="${html(item.id || "")}">${html(t("参战", "Fight"))}</button>
+                <button type="button" data-extra-fight="false" data-guest-id="${html(item.id || "")}">${html(t(...followOnly))}</button>
+              </div>` : ""}
+              <button class="ghost" type="button" data-extra-dismiss="${html(item.id || "")}" data-extra-row="${html(item.row)}"
+                aria-label="${html(t(`解散客串同伴${displayName}`, `Dismiss guest ${displayName}`))}">${html(t("解散", "Dismiss"))}</button>
+            </div>
+          </div>`;
+        }).join("");
+      }
+      const nodes = squadExtra.querySelectorAll(".guest-extra-item");
+      extras.forEach((item, index) => {
+        const node = nodes[index];
+        if (!node) return;
         const distance = Number.isFinite(item.distance) ? ` · ${(item.distance / 100).toFixed(1)} m` : "";
         const label = Object.hasOwn(states, item.state) ? t(...states[item.state]) : "—";
-        const displayName = guestName(item.row);
-        const showMode = item.canFight === true && item.state !== "spawning";
-        const showNote = item.canFight === false && item.state !== "spawning";
-        const noteText = item.combatReason === "tree_unavailable"
-          ? t("只跟随（暂无法参战）", "Follow only (combat unavailable)") : t(...followOnly);
-        return `<div class="unit guest-extra-item" data-on="1" data-guest-slot="${html(item.id || "")}">
-          <div class="who"><b>${html(displayName)}</b><span class="state">${html(`${t("客串", "Guest")} · ${label}${distance}`)}</span>
-            ${showNote ? `<small class="guest-combat-note">${html(noteText)}</small>` : ""}</div>
-          <div class="unit-actions">
-            ${showMode ? `<div class="seg guest-combat" role="group" aria-label="${html(t("客串行动", "Guest behavior"))}">
-              <button type="button" data-extra-fight="true" data-guest-id="${html(item.id || "")}"
-                aria-pressed="${item.fight === true}" ${canCombat ? "" : "disabled"}>${html(t("参战", "Fight"))}</button>
-              <button type="button" data-extra-fight="false" data-guest-id="${html(item.id || "")}"
-                aria-pressed="${item.fight !== true}" ${canCombat ? "" : "disabled"}>${html(t(...followOnly))}</button>
-            </div>` : ""}
-            <button class="ghost" type="button" data-extra-dismiss="${html(item.id || "")}" data-extra-row="${html(item.row)}"
-              aria-label="${html(t(`解散客串同伴${displayName}`, `Dismiss guest ${displayName}`))}"
-              ${canDismiss ? "" : "disabled"}>${html(t("解散", "Dismiss"))}</button>
-          </div>
-        </div>`;
-      }).join("");
+        const stateText = `${t("客串", "Guest")} · ${label}${distance}`;
+        const stateEl = node.querySelector(".state");
+        if (stateEl && stateEl.textContent !== stateText) stateEl.textContent = stateText;
+        for (const btn of node.querySelectorAll("[data-extra-fight]")) {
+          const pressed = String((btn.dataset.extraFight === "true") === (item.fight === true));
+          if (btn.getAttribute("aria-pressed") !== pressed) btn.setAttribute("aria-pressed", pressed);
+          if (btn.disabled !== !canCombat) btn.disabled = !canCombat;
+        }
+        const dismissBtn = node.querySelector("[data-extra-dismiss]");
+        if (dismissBtn && dismissBtn.disabled !== !canDismiss) dismissBtn.disabled = !canDismiss;
+      });
     }
 
     function refresh() {

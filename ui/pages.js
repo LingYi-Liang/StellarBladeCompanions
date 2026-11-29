@@ -13,10 +13,13 @@
     ["clear_codex", "清理图鉴召唤物", "Clear Codex summons"]
   ];
   const padButtons = [
-    ["FaceButton_Bottom", "A"], ["FaceButton_Right", "B"], ["FaceButton_Left", "X"], ["FaceButton_Top", "Y"],
-    ["LeftShoulder", "LB"], ["RightShoulder", "RB"], ["LeftTrigger", "LT"], ["RightTrigger", "RT"],
-    ["Special_Left", "View"], ["Special_Right", "Menu"], ["LeftThumbstick", "L3"], ["RightThumbstick", "R3"],
-    ["DPad_Up", "↑"], ["DPad_Down", "↓"], ["DPad_Left", "←"], ["DPad_Right", "→"]
+    ["FaceButton_Bottom", "A", "A / ×"], ["FaceButton_Right", "B", "B / ○"],
+    ["FaceButton_Left", "X", "X / □"], ["FaceButton_Top", "Y", "Y / △"],
+    ["LeftShoulder", "LB", "LB / L1"], ["RightShoulder", "RB", "RB / R1"],
+    ["LeftTrigger", "LT", "LT / L2"], ["RightTrigger", "RT", "RT / R2"],
+    ["Special_Left", "View", "View / Share"], ["Special_Right", "Menu", "Menu / Options"],
+    ["LeftThumbstick", "L3", "L3"], ["RightThumbstick", "R3", "R3"],
+    ["DPad_Up", "↑", "↑"], ["DPad_Down", "↓", "↓"], ["DPad_Left", "←", "←"], ["DPad_Right", "→", "→"]
   ];
   const keyboardKeys = {
     ArrowUp: ["Up", "↑"], ArrowDown: ["Down", "↓"], ArrowLeft: ["Left", "←"], ArrowRight: ["Right", "→"],
@@ -78,7 +81,7 @@
   const sectionHeaders = new Set(["新增内容", "体验调整", "问题修复", "What's new", "Adjustments", "Fixes"]);
 
   let context, currentPage, root;
-  let recording, frame, bindingNote = "";
+  let recording, frame, bindingNote = "", wakeHint = false;
   let pathDraft = null;
   let operation = null;
   let refreshBusy = false;
@@ -259,6 +262,9 @@
   function hotkeys() {
     const rows = actions.map(([action]) => `<tr><th scope="row">${actionName(action)}</th>
       <td>${bindingButton("keyboard", action)}</td><td>${bindingButton("gamepad", action)}</td></tr>`).join("");
+    const quickButtons = padButtons.map(([key, , dualLabel]) =>
+      `<button type="button" class="ghost pad-pick" data-pick-pad="Gamepad_${key}">${html(dualLabel)}</button>`
+    ).join("");
     return `
       <div class="head aux-head"><h1 class="name">${t("热键", "Hotkeys")}</h1>
         <button class="ghost reset" type="button" data-reset-keys>${t("恢复默认", "Restore defaults")}</button></div>
@@ -269,12 +275,19 @@
             <th scope="col">${t("键盘", "Keyboard")}</th><th scope="col">${t("手柄组合键", "Controller combo")}</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
-          <p class="desc">${t("点选键位后按下新键；按 Esc 取消录制，点右侧 × 可清除快捷键。", "Select a binding and press a new key or button. Press Esc to cancel, or click × to unbind.")}</p>
+          <p class="desc">${t("点选键位后按下新键（手柄录制时也可直接点选下方键位，兼容 RT / R2）；按 Esc 取消录制，点右侧 × 可清除快捷键。", "Select a binding and press a new key or button (or click a controller button below when Steam intercepts triggers like RT / R2). Press Esc to cancel, or click × to unbind.")}</p>
           <p class="aux-note" data-binding-note role="status" aria-live="polite"></p>`, true)}
         ${card(t("手柄修饰键", "Controller modifier"), "MODIFIER", `
           <div class="row"><div><span>${t("所有手柄组合共用", "Shared by all controller combos")}</span>
             <small>${t("游戏内先按住修饰键，再按对应的手柄键。", "Hold the modifier first, then press the assigned controller button.")}</small></div>
             ${bindingButton("gamepad", "modifier")}</div>`, true)}
+        <section class="card wide pad-picker" data-pad-picker hidden>
+          <div class="pad-picker-head">
+            <span data-pad-picker-title></span>
+            <button type="button" class="ghost pad-cancel" data-cancel-bind>${t("取消录制", "Cancel")}</button>
+          </div>
+          <div class="pad-picker-grid" role="group" aria-label="${t("手柄键位直选", "Controller buttons")}">${quickButtons}</div>
+        </section>
       </div>`;
   }
 
@@ -494,6 +507,10 @@
             <small>${t("默认开启：屏蔽 Boss 同伴的处决与投技动作，避免敌方 Boss 被卡住定身；关闭后恢复原版完整连招（含投技）。", "On by default: prevents Boss companions from using synced grab finishers that can freeze enemy Bosses; turn off for unfiltered Boss AI.")}</small></div>
             <button type="button" class="sw" role="switch" data-disable-grabs aria-checked="${config.disable_grabs !== false}"
               aria-label="${t("禁用同伴投技", "Disable companion grab attacks")}"></button></div>
+          <div class="row aux-restore"><div><span>${t("减弱同伴击退与硬直", "Reduce companion knockback & stagger")}</span>
+            <small>${t("默认开启：降低同伴攻击将敌人大幅推远与连续打出硬直的强度，便于伊芙贴身输出并让敌人正常出招；关闭后恢复原版受击反馈。", "On by default: reduces how far companion attacks push enemies back and prevents nonstop stagger-locking so EVE stays in melee range and enemies can fight back; turn off for stock hit impact.")}</small></div>
+            <button type="button" class="sw" role="switch" data-reduce-impact aria-checked="${config.reduce_impact !== false}"
+              aria-label="${t("减弱同伴击退与硬直", "Reduce companion knockback & stagger")}"></button></div>
           <div class="row aux-restore"><span>${notices}</span>
             <button type="button" class="sw" role="switch" data-notices aria-checked="${config.notices}"
               aria-label="${notices}"></button></div>
@@ -529,8 +546,10 @@
     const detailKey = (entry, index) => entry.dataset.detail || `${entry.className}#${index}`;
     const details = new Map(Array.from(root.querySelectorAll("details"), (entry, index) => [detailKey(entry, index), entry.open]));
     const focused = root.contains(document.activeElement) ? document.activeElement : null;
-    const focusAttrs = ["data-bind", "data-clear-bind", "data-language", "data-tribe", "data-restore", "data-pass-through",
-      "data-disable-grabs", "data-native-ai", "data-notices", "data-operation", "data-check-online", "data-apply-version",
+    const focusAttrs = ["data-bind", "data-clear-bind", "data-pick-pad", "data-cancel-bind",
+      "data-language", "data-tribe", "data-restore", "data-pass-through",
+      "data-disable-grabs", "data-reduce-impact", "data-native-ai", "data-notices", "data-operation",
+      "data-check-online", "data-apply-version",
       "data-refresh-all-appearance", "data-scenario", "name", "data-reset-keys"];
     const focusAttr = focusAttrs.find(attr => focused?.hasAttribute(attr));
     const focusValue = focusAttr ? focused.getAttribute(focusAttr) : null;
@@ -557,17 +576,33 @@
     for (const button of root.querySelectorAll("[data-bind]")) {
       button.setAttribute("aria-pressed", String(button.dataset.bind === recording?.field));
     }
+    const picker = root.querySelector("[data-pad-picker]");
+    if (picker) {
+      const isGamepad = recording?.device === "gamepad";
+      picker.hidden = !isGamepad;
+      if (isGamepad) {
+        const title = picker.querySelector("[data-pad-picker-title]");
+        if (title) {
+          title.textContent = t(
+            `正在录制「${actionName(recording.action)}」：按下手柄按键，或直接点击下方键位`,
+            `Binding ${actionName(recording.action)}: press a controller button or click one below`
+          );
+        }
+      }
+    }
   }
 
   function finishRecording(message = "") {
     cancelAnimationFrame(frame);
     frame = undefined;
     recording = null;
+    wakeHint = false;
     bindingNote = message;
     showRecording();
   }
 
   function acceptBinding(name) {
+    if (!recording) return;
     const { device, action } = recording;
     const keys = context.config.keys;
     const clash = findConflict(keys, device, action, name);
@@ -576,6 +611,7 @@
         `${keyLabel(name)} 已用于「${actionName(clash)}」，请按其他键。`,
         `${keyLabel(name)} is assigned to ${actionName(clash)}. Press a different key or button.`
       );
+      wakeHint = false;
       bindingNote = description;
       showRecording();
       return;
@@ -586,25 +622,72 @@
     }
   }
 
+  function isPlayStationRawPad(pad) {
+    return pad?.mapping !== "standard" && /054c|dualsense|dualshock|wireless controller/i.test(pad?.id ?? "");
+  }
+
   function presentPads() {
-    try { return Array.from(navigator.getGamepads?.() ?? []).filter(pad => pad?.mapping === "standard"); }
-    catch { return []; }
+    try {
+      return Array.from(navigator.getGamepads?.() ?? []).filter(pad =>
+        pad && pad.connected !== false && Array.isArray(pad.buttons) &&
+        (pad.mapping === "standard" || pad.buttons.length >= 12)
+      );
+    } catch { return []; }
+  }
+
+  function buttonHeld(button, threshold = 0.6) {
+    return button?.pressed === true || (typeof button?.value === "number" && button.value > threshold);
   }
 
   function readButtons(pad) {
+    if (isPlayStationRawPad(pad)) {
+      const b = pad.buttons;
+      const axes = Array.isArray(pad.axes) ? pad.axes : [];
+      const hat = typeof axes[9] === "number" ? axes[9] : 2;
+      const hatUp = hat >= -1.05 && hat <= -0.65 || hat >= 0.90 && hat <= 1.05;
+      const hatRight = hat >= -0.65 && hat <= -0.05;
+      const hatDown = hat >= -0.05 && hat <= 0.35;
+      const hatLeft = hat >= 0.35 && hat <= 0.90;
+      return [
+        buttonHeld(b[1]),
+        buttonHeld(b[2]),
+        buttonHeld(b[0]),
+        buttonHeld(b[3]),
+        buttonHeld(b[4]),
+        buttonHeld(b[5]),
+        buttonHeld(b[6], 0.45) || (axes.length >= 6 && typeof axes[3] === "number" && axes[3] > 0.15),
+        buttonHeld(b[7], 0.45) || (axes.length >= 6 && typeof axes[4] === "number" && axes[4] > 0.15),
+        buttonHeld(b[8]),
+        buttonHeld(b[9]),
+        buttonHeld(b[10]),
+        buttonHeld(b[11]),
+        buttonHeld(b[12]) || hatUp,
+        buttonHeld(b[13]) || hatDown,
+        buttonHeld(b[14]) || hatLeft,
+        buttonHeld(b[15]) || hatRight
+      ];
+    }
     return padButtons.map((_, index) => {
-      const button = pad.buttons[index];
-      return button?.pressed === true || button?.value > 0.6;
+      const threshold = index === 6 || index === 7 ? 0.45 : 0.6;
+      return buttonHeld(pad.buttons[index], threshold);
     });
   }
 
   function readController() {
+    if (!recording || recording.device !== "gamepad") return;
     const pads = presentPads();
     for (const pad of pads) {
       const before = recording.pads.get(pad.index);
       const pressed = readButtons(pad);
       recording.pads.set(pad.index, pressed);
-      const index = before ? pressed.findIndex((held, i) => held && !before[i]) : -1;
+      let index = -1;
+      if (before) {
+        index = pressed.findIndex((held, i) => held && !before[i]);
+      } else {
+        const heldIndices = pressed.reduce((acc, held, i) => (held ? (acc.push(i), acc) : acc), []);
+        if (heldIndices.length === 1) index = heldIndices[0];
+        else if (wakeHint) { wakeHint = false; bindingNote = ""; showRecording(); }
+      }
       if (index >= 0) {
         acceptBinding("Gamepad_" + padButtons[index][0]);
         if (!recording) return;
@@ -618,7 +701,12 @@
   }
 
   function startRecording(field) {
-    if (recording?.field === field) { finishRecording(); return; }
+    if (recording?.field === field) {
+      // Steam Desktop Layout often maps R2/RT to Left Mouse Click; ignore re-clicks while listening for a controller button.
+      if (recording.device === "gamepad") return;
+      finishRecording();
+      return;
+    }
     finishRecording();
     const [device, action] = field.split(":");
     recording = { field, device, action };
@@ -626,8 +714,9 @@
       const pads = presentPads();
       recording.pads = new Map(pads.map(pad => [pad.index, readButtons(pad)]));
       if (!pads.length) {
-        bindingNote = t("请连接手柄。首次录制时按一下手柄，再按要绑定的键。",
-          "Connect a controller. Press any button to wake it, then press the button you want to record.");
+        wakeHint = true;
+        bindingNote = t("可直接点选下方手柄键位，或按下手柄键唤醒并录制。",
+          "Click a controller button below, or press a button on your controller to wake and record it.");
       }
       frame = requestAnimationFrame(readController);
     }
@@ -662,7 +751,9 @@
     operation = type;
     redraw();
     try {
-      const response = await context.request(type, params, type === "selectGame" ? 900000 : 120000);
+      const timeoutMs = type === "selectGame" ? 900000
+        : (type === "update" || type === "applyVersion") ? 240000 : 120000;
+      const response = await context.request(type, params, timeoutMs);
       if (response.ok && (type === "selectGame" || type === "setGamePath")) pathDraft = null;
       if (response.ok && (type === "applyVersion" || type === "update")) {
         updateCheck = { checking: false, latest: false, offer: null, error: null };
@@ -683,7 +774,7 @@
     updateCheck = { checking: true, latest: false, offer: null, error: null };
     redraw();
     try {
-      const response = await context.request("checkUpdate", {}, 25000);
+      const response = await context.request("checkUpdate", {}, 45000);
       if (response.ok) {
         const offer = response.data?.offer ?? null;
         const latest = Boolean(response.data?.latest);
@@ -725,7 +816,11 @@
     if (!button || button.disabled) return;
     const data = button.dataset;
     if (data.bind) startRecording(data.bind);
-    else if (data.clearBind) {
+    else if (data.pickPad) {
+      if (recording?.device === "gamepad") acceptBinding(data.pickPad);
+    } else if (data.cancelBind !== undefined) {
+      finishRecording(t("已取消录制。", "Recording canceled."));
+    } else if (data.clearBind) {
       finishRecording();
       const [device, action] = data.clearBind.split(":");
       if (action !== "modifier" && context.config.keys[device][action] !== "None") {
@@ -751,6 +846,8 @@
         config.disable_grabs = next;
         if (!next) config.native_ai = true;
       });
+    } else if (data.reduceImpact !== undefined) {
+      void context.saveConfig(config => { config.reduce_impact = config.reduce_impact === false; });
     } else if (data.nativeAi !== undefined) {
       void context.saveConfig(config => { config.native_ai = config.native_ai === false; });
     } else if (data.notices !== undefined) {
@@ -779,6 +876,15 @@
       root.addEventListener("pointerdown", () => { pointerActive = true; });
       window.addEventListener("pointerup", () => { if (pointerActive) { pointerActive = false; setTimeout(flushDeferredRedraw, 0); } });
       window.addEventListener("pointercancel", () => { if (pointerActive) { pointerActive = false; flushDeferredRedraw(); } });
+      window.addEventListener("blur", () => {
+        if (composing || pointerActive) { composing = false; pointerActive = false; flushDeferredRedraw(); }
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          finishRecording();
+          if (composing || pointerActive) { composing = false; pointerActive = false; flushDeferredRedraw(); }
+        }
+      });
       root.addEventListener("input", event => {
         if (event.target.name === "gamePath") pathDraft = event.target.value;
       });
@@ -807,7 +913,8 @@
           snapshot.diagnostics, snapshot.status?.build, snapshot.status?.session, snapshot.status?.features?.config_error,
           snapshot.status?.companions?.length, Boolean(snapshot.status?.guest), snapshot.status?.guests?.length,
           updateCheck, refreshBusy,
-          config.tribe_mode, config.restore_squad, config.pass_through, config.disable_grabs, config.native_ai, config.notices]);
+          config.tribe_mode, config.restore_squad, config.pass_through,
+          config.disable_grabs, config.reduce_impact, config.native_ai, config.notices]);
       if (key !== renderedKey) {
         const animate = renderedKey === undefined;
         renderedKey = key;

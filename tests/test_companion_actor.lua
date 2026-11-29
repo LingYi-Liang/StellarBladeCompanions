@@ -414,4 +414,132 @@ do
     checker:beginNavigationPump("77")
     barrier, hasEnemy = checker:lockBarrier(entry, ctx, 4.2, false)
     assert(barrier == "hidden" and not hasEnemy, "pooled hidden targets must never count as valid combat locks")
+
+    -- Companion-to-foe distance > 4600 triggers "leash" even when EVE is within 3000 so Follow and SC_Tree (4800) never enter a chase dead-zone.
+    local flankFoe = object({GetAddress = function() return 101 end, GetWorld = function() return world end, Tags = {},
+        pos = {X = 2800, Y = 0, Z = 0}, GetActorBottomLocation = function(self) return self.pos end})
+    ally.GetActorBottomLocation = function() return {X = -2000, Y = 0, Z = 0} end
+    ally.GetLockOnTargetCharacter = function() return flankFoe end
+    checker:beginNavigationPump("77")
+    barrier, hasEnemy = checker:lockBarrier(entry, ctx, 4.3, true)
+    assert(barrier == "leash" and not hasEnemy, "48m companion-to-foe gap must veto as leash so Follow closes distance")
+
+    -- cleanScarletVisuals clamps elevated EmissiveBright (> 3.0) back to Scarlet's stock 3.0 baseline
+    -- (supporting callable userdata FName), restores transient ScarletMAT_Trans MIDs via Parent & MeshInfoList,
+    -- and hides/destroys lingering RimLight/Blink decals via K2_GetComponentsByClass.
+    local scalars, setMats, hiddenDecals, destroyedDecals = {}, {}, {}, 0
+    local origMat = object({GetFName = function() return "MI_Scarlet_Cloth" end})
+    local transParent = object({GetFName = function() return "MI_D_ScarletMAT_Trans_01" end})
+    local transMid = object({GetFName = function() return "MaterialInstanceDynamic_2147480001" end, Parent = transParent})
+    local rimParent = object({GetFName = function() return "MI_F_ObjDecal_RimLight_01" end})
+    local rimMid = object({GetFName = function() return "MaterialInstanceDynamic_2147480002" end, Parent = rimParent})
+    local pinkDecal = object({
+        GetFName = function() return "DecalComponent_0" end,
+        GetDecalMaterial = function() return rimMid end,
+        SetVisibility = function(_, v) hiddenDecals[#hiddenDecals + 1] = v end,
+        K2_DestroyComponent = function() destroyedDecals = destroyedDecals + 1 end,
+    })
+    local safeDecal = object({
+        GetFName = function() return "BloodDecal" end,
+        GetDecalMaterial = function() return origMat end,
+        SetVisibility = function() error("must not hide non-glow decal") end,
+    })
+    local scarletMesh = object({
+        SetScalarParameterValueOnMaterials = function(_, param, val) scalars[param:ToString()] = val end,
+        GetNumMaterials = function() return 2 end,
+        GetMaterial = function(_, idx) return idx == 1 and transMid or origMat end,
+        SetMaterial = function(_, idx, mat) setMats[idx] = mat end,
+    })
+    local currentGlobalEmissive = 8.5
+    local decalClassObj = object({})
+    local scarletPawn = object({
+        Mesh = scarletMesh,
+        GetGlobalMaterialScalarParameterValue = function() return currentGlobalEmissive end,
+        SetGlobalMaterialScalarParameterValue = function(_, _, v) currentGlobalEmissive = v end,
+        K2_GetComponentsByClass = function(_, cls)
+            assert(cls == decalClassObj)
+            return {GetArrayNum = function() return 2 end, [1] = pinkDecal, [2] = safeDecal}
+        end,
+        MeshInfoList = {GetArrayNum = function() return 1 end, [1] = {
+            MeshComponent = scarletMesh,
+            OriginMaterials = {GetArrayNum = function() return 2 end, [1] = origMat, [2] = origMat},
+        }},
+    })
+    local callableUserdataFName = setmetatable({}, {__call = function(_, s) return {ToString = function() return s end} end})
+    assert(Actor.cleanScarletVisuals(scarletPawn, {
+        FName = callableUserdataFName,
+        StaticFindObject = function(p) return p == "/Script/Engine.DecalComponent" and decalClassObj or nil end,
+    }))
+    assert(currentGlobalEmissive == 3.0 and scalars.EmissiveBright == 3.0 and setMats[1] == origMat
+        and setMats[0] == nil and #hiddenDecals == 1 and hiddenDecals[1] == false and destroyedDecals == 1)
+
+    -- setUntargetableFlag snapshots and restores bDisableLockonTarget cleanly.
+    local lockActor = object({bDisableLockonTarget = false})
+    local lockState = {}
+    assert(Actor.setUntargetableFlag(lockActor, true, lockState) and lockActor.bDisableLockonTarget == true)
+    assert(Actor.setUntargetableFlag(lockActor, false, lockState) and lockActor.bDisableLockonTarget == false)
+
+    -- Actor.destroy releases WorldSettings-owned attached Niagara/Audio components and attached child prop actors
+    -- while never touching attached Pawns (e.g. synced animations) or self-owned skeletal meshes.
+    local destroyTarget
+    local worldSettingsOwner = object({GetAddress = function() return 5000 end, IsA = function(_, cls) return cls and cls.name == "WorldSettings" end})
+    local otherPawnOwner = object({GetAddress = function() return 6000 end, IsA = function(_, cls) return cls and cls.name == "Pawn" end})
+    local fxEvents, propDestroyed = {}, false
+    local attachedProp = object({
+        GetAddress = function() return 7000 end,
+        IsA = function() return false end,
+        GetAttachParentActor = function() return destroyTarget end,
+        SetActorHiddenInGame = function() end,
+        K2_DestroyActor = function() propDestroyed = true; return true end,
+    })
+    local worldAuraFx
+    worldAuraFx = object({
+        GetOwner = function() return worldSettingsOwner end,
+        Deactivate = function() fxEvents.deactivated = true end,
+        SetRenderingEnabled = function(_, v) fxEvents.render = v end,
+        SetVisibility = function(_, v) fxEvents.vis = v end,
+        ReleaseToPool = function() fxEvents.pooled = true end,
+        IsVisible = function() return true end,
+        K2_DestroyComponent = function(_, arg) fxEvents.destroyedWithSelf = (arg == worldAuraFx) end,
+    })
+    local pawnChildComp = object({
+        GetOwner = function() return otherPawnOwner end,
+        Deactivate = function() error("must never deactivate another Pawn's component") end,
+    })
+    local propRootComp = object({
+        GetOwner = function() return attachedProp end,
+        Deactivate = function() fxEvents.propCompDeactivated = true end,
+        IsVisible = function() return false end,
+        IsActive = function() return false end,
+    })
+    local selfMeshComp = object({
+        GetOwner = function() return destroyTarget end,
+        Deactivate = function() error("must not deactivate self-owned mesh before K2_DestroyActor") end,
+        GetNumChildrenComponents = function() return 3 end,
+        GetChildComponent = function(_, idx)
+            if idx == 0 then return worldAuraFx end
+            if idx == 1 then return pawnChildComp end
+            return propRootComp
+        end,
+    })
+    local rootCapsule = object({
+        GetOwner = function() return destroyTarget end,
+        GetNumChildrenComponents = function() return 1 end,
+        GetChildComponent = function() return selfMeshComp end,
+    })
+    local actorDestroyed = false
+    destroyTarget = object({
+        GetAddress = function() return 4000 end,
+        K2_GetRootComponent = function() return rootCapsule end,
+        K2_DestroyActor = function() actorDestroyed = true; return true end,
+    })
+    assert(Actor.destroy(destroyTarget, {
+        StaticFindObject = function(p)
+            if p == "/Script/Engine.Pawn" then return object({name = "Pawn"}) end
+            if p == "/Script/Engine.WorldSettings" then return object({name = "WorldSettings"}) end
+        end,
+    }))
+    -- Fix IsA mock check with real class objects:
+    assert(actorDestroyed and fxEvents.deactivated and fxEvents.render == false and fxEvents.vis == false
+        and fxEvents.pooled and fxEvents.destroyedWithSelf and propDestroyed)
 end

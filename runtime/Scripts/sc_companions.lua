@@ -11,6 +11,7 @@ local CodexRows = require("sc_codex_rows")
 local Config = require("sc_config")
 local Roster = require("sc_roster")
 local Skills = require("sc_skills")
+local Impact = require("sc_impact")
 local SpawnTribe = require("sc_spawn_tribe")
 local Follow = require("sc_follow")
 local Tree = require("sc_tree")
@@ -160,11 +161,12 @@ function Companions.new(options)
         recovery = handoff, interruptedSpawn = handoff and handoff.spawn,
         native = Actor.new(env, Roster, handoff and handoff.spawnWatchers,
             handoff and handoff.spawnClasses), skills = Skills.new(env, options.log),
+        impact = Impact.new(env, options.log, handoff and handoff.impact),
         tribe = SpawnTribe.new(env, handoff and handoff.pendingTribe),
         treeAssets = handoff and handoff.treeAssets or {},
         speedRestores = handoff and handoff.speedRestores or {},
         cleanup = handoff and handoff.cleanup or {},
-        worldSpawns = {}, lastCodex = handoff and handoff.lastCodex or nil,
+        worldSpawns = {}, hostilePeers = {}, lastCodex = handoff and handoff.lastCodex or nil,
         lateSpawns = handoff and handoff.lateSpawns or {}, autoRetries = {},
         ownedByAddress = {}, unitBattleEvents = {},
         entries = {}, serial = 0, keyQueue = {}, nextSurvey = -math.huge,
@@ -236,7 +238,7 @@ function Companions:handoff()
         worldKey = self.worldKey or (self.recovery and self.recovery.worldKey),
         spawn = spawn, guest = guests[1], guests = guests,
         worldSpawns = worldSpawns, lastCodex = self.lastCodex,
-        pendingTribe = self.tribe.pending, down = down, blocked = blocked,
+        pendingTribe = self.tribe.pending, impact = self.impact:handoff(), down = down, blocked = blocked,
         spawnWatchers = self.native.spawnWatchers, spawnClasses = self.native.classes,
         treeAssets = self.treeAssets,
         speedRestores = self.speedRestores, cleanup = self.cleanup, lateSpawns = self.lateSpawns,
@@ -248,9 +250,11 @@ function Companions:configure(config)
     local prevNative = previous.native_ai ~= false and previous.disable_grabs == false
     local nextNative = config.native_ai ~= false and config.disable_grabs == false
     local nativeChanged = prevNative ~= nextNative
+    local impactChanged = (previous.reduce_impact ~= false) ~= (config.reduce_impact ~= false)
     local nextTribeMode = config.tribe_mode or "npc"
     local tribeChanged = (previous.tribe_mode or "npc") ~= nextTribeMode
     self.config = config
+    self.nextImpactCheck = nil
     for _, id in ipairs(ALL_SLOTS) do
         local entry = self.entries[id]
         if entry and tribeChanged then
@@ -271,8 +275,11 @@ function Companions:configure(config)
             local hatChanged = id == "scarlet" and (old.hide_hat == true) ~= (settings.hide_hat == true)
             entry.settings = settings
             if stanceChanged then entry.requested = settings.stance end
-            if stanceChanged or nativeChanged then
-                entry.treeRetryAt, entry.nativeCooldownUntil, entry.vetoCooldownUntil = nil, nil, nil
+            if stanceChanged or nativeChanged or impactChanged then
+                entry.treeRetryAt, entry.nativeCooldownUntil, entry.vetoCooldownUntil, entry.vetoEvePos = nil, nil, nil, nil
+                if impactChanged and entry.installed and entry.installed ~= "native" then
+                    entry.installed, entry.installedSense = nil, nil
+                end
                 if nextNative and entry.def.boss and not entry.nativeTree and owns(entry.actor, entry.uid, self.worldKey) then
                     entry.nativeTree = self:resolveGuestTree(entry.def, entry.actor)
                 end
@@ -326,8 +333,13 @@ function Companions:persist(now, writeSlot)
         if not writeSlot() then return end
         local mutators = self.pendingConfigMutators
         self.pendingConfigMutators = nil
-        local raw = Fs.exists(self.configPath) and Fs.read(self.configPath, 16 * 1024) or nil
-        local parsed = raw and Json.decode(raw:gsub("^\239\187\191", "")) or nil
+        local parsed
+        if Fs.exists(self.configPath) then
+            local raw = Fs.read(self.configPath, 16 * 1024)
+            parsed = raw and Json.decode(raw:gsub("^\239\187\191", "")) or nil
+        else
+            parsed = {}
+        end
         if type(parsed) == "table" and parsed ~= Json.null then
             for _, mutator in ipairs(mutators) do mutator(parsed) end
             local ok, reason = Fs.writeAtomic(self.configPath, Json.encode(parsed) .. "\n")
@@ -501,7 +513,7 @@ function Companions:install(entry, mode)
         called, ok, reason = pcall(Tree.installNative, entry.actor, nativeAsset)
     else
         called, ok, reason = pcall(Tree.install, entry.actor, entry.def, mode, entry.uid, entry.skills,
-            entry.tribeMode == "drone")
+            entry.tribeMode == "drone", self.config.reduce_impact ~= false)
     end
     local spent = (self.clock() - started) * 1000
     if not called or not ok then
@@ -512,22 +524,22 @@ function Companions:install(entry, mode)
             if entry.def.id == GUEST then
                 entry.guestTree, entry.requested, entry.combatReason = nil, false, "tree_unavailable"
                 entry.def.canSense = false
-                entry.installed, self.statusDirty = nil, true
+                entry.installed, entry.installedSense, self.statusDirty = nil, nil, true
                 local fallback, failure = self:install(entry, "passive")
                 return fallback, failure or detail
             end
-            entry.nativeTree, entry.installed = nil, nil
+            entry.nativeTree, entry.installed, entry.installedSense = nil, nil, nil
             local fallbackMode = self:treeMode(entry, entry.requested)
             local fallback, failure = self:install(entry, fallbackMode)
             return fallback, failure or detail
         end
         if entry.installed == "native" then
             Actor.stop(entry.actor, "SC passive tree failed")
-            entry.installed = nil
+            entry.installed, entry.installedSense = nil, nil
         end
         return false, detail
     end
-    entry.installed, entry.treeRetryAt = mode, nil
+    entry.installed, entry.installedSense, entry.treeRetryAt = mode, (mode == "passive" and entry.def.canSense == true), nil
     -- Repeated installs of one mode share a log signature unless they exceed the pump budget.
     self.log:write("tree:" .. label, string.format("%s tree installed (%s, %.2f ms)",
         label, mode, spent), spent < SLOW_INSTALL_MS and "installed:" .. mode or nil)
@@ -550,7 +562,16 @@ function Companions:resolveGuestTree(def, actor)
         -- Read the already-attached BehaviorTree asset directly off the spawned pawn's
         -- BrainComponent before calling StaticFindObject (which walks GUObjectArray when
         -- bUseUObjectArrayCache = false and costs ~30ms per call).
-        local brainTree = actor and Actor.get(Actor.get(actor, "BrainComponent"), "BTAsset")
+        local function readBrainTree(comp)
+            if not Actor.valid(comp) then return nil end
+            local asset = Actor.get(comp, "DefaultBehaviorTreeAsset")
+            if Actor.valid(asset) then return asset end
+            asset = Actor.get(comp, "BTAsset")
+            if Actor.valid(asset) then return asset end
+            return nil
+        end
+        local brainTree = actor and (readBrainTree(Actor.get(actor, "BrainComponent"))
+            or readBrainTree(Actor.get(Actor.call(actor, "GetController"), "BrainComponent")))
         if Actor.valid(brainTree) then
             local fullName = Actor.call(brainTree, "GetFullName")
             if type(fullName) ~= "string" or fullName:find(name, 1, true) then
@@ -563,7 +584,7 @@ function Companions:resolveGuestTree(def, actor)
             self.treeAssets[objectPath] = tree
             return tree
         end
-        if type(self.env.LoadAsset) == "function" and not self.native.spawnWatchers["/Script/SB.SBCharacter"] then
+        if self.env.LoadAsset ~= nil and not self.native.spawnWatchers["/Script/SB.SBCharacter"] then
             pcall(self.env.LoadAsset, path)
             found, tree = pcall(self.env.StaticFindObject, objectPath)
             if found and Actor.valid(tree) then
@@ -600,7 +621,7 @@ function Companions:resolveDlc(def)
     -- Avoid synchronous LoadAsset (StaticLoadObject -> FlushAsyncLoading) on heavy character
     -- Blueprints inside Lua: ServerRequest_CreateActor streams DLC characters natively in C++,
     -- and pollSpawn reports dlc_unavailable if the class remains absent after the spawn window.
-    if type(self.env.LoadAsset) == "function" then
+    if self.env.LoadAsset ~= nil then
         return true
     end
     self.dlcRetryAt = now + 30
@@ -626,9 +647,13 @@ function Companions:restoreOverrides()
         local ok, reason = self:restoreSpeed(entry)
         if not ok then speedOk, speedReason = nil, reason end
     end
+    local impactOk, impactReason = self.impact:restoreAll()
     self.featuresDirty = true
     if not speedOk or next(self.speedRestores) then
         return false, "speed_failed", {detail = tostring(speedReason or "speed_restore_pending")}
+    end
+    if not impactOk then
+        return false, "tribe_failed", {detail = tostring(impactReason or "impact_restore_pending")}
     end
     return true, "ok"
 end
@@ -729,13 +754,24 @@ function Companions:releasePassThrough(entry)
 end
 
 function Companions:syncAppearance(entry)
-    if not entry or not entry.def or entry.def.id ~= "scarlet" or not Actor.valid(entry.actor) then return end
+    if not entry or not Actor.valid(entry.actor) then return end
+    entry.targetState = entry.targetState or {}
+    Actor.setUntargetableFlag(entry.actor, entry.tribeMode == "drone", entry.targetState)
+    if not entry.def or entry.def.id ~= "scarlet" then return end
+    Actor.cleanScarletVisuals(entry.actor, self.env)
     entry.hatState = entry.hatState or {}
     Actor.setScarletHatHidden(entry.actor, entry.settings and entry.settings.hide_hat == true, self.env, entry.hatState)
 end
 
 function Companions:restoreAppearance(entry)
-    if not entry or not entry.hatState then return end
+    if not entry then return end
+    if entry.targetState then
+        if Actor.valid(entry.actor) then
+            Actor.setUntargetableFlag(entry.actor, false, entry.targetState)
+        end
+        entry.targetState = nil
+    end
+    if not entry.hatState then return end
     if entry.hatState.hidden and Actor.valid(entry.actor) then
         Actor.setScarletHatHidden(entry.actor, false, self.env, entry.hatState)
     end
@@ -743,7 +779,7 @@ function Companions:restoreAppearance(entry)
 end
 
 function Companions:disownPooled(entry)
-    entry.hatState = nil
+    entry.hatState, entry.targetState = nil, nil
     entry.peerIgnored = nil
     entry.passEve, entry.passEveKey, entry.passState, entry.nextPassRefresh = nil, nil, nil, nil
     Actor.forgetController(entry.actor)
@@ -797,6 +833,7 @@ end
 
 function Companions:retire(entry, object, worldKey, reason)
     if not owns(object, entry.uid, worldKey, entry.spawnProof) then return false end
+    self.nextImpactCheck = nil
     Actor.stopMove(object)
     Actor.stop(object, reason)
     self:restoreAppearance(entry)
@@ -805,10 +842,10 @@ function Companions:retire(entry, object, worldKey, reason)
     Actor.forgetController(object)
     if (restored or not Actor.valid(object)) then
         self.native:unmark(object, entry.uid)
-        if Actor.destroy(object) then return true end
+        if Actor.destroy(object, self.env) then return true end
         if entry.uid and entry.tribe then self.native:mark(object, entry.uid, entry.tribe) end
     end
-    Actor.visibility(object, true)
+    Actor.visibility(object, true, self.env)
     local id = entry.slotId or entry.def.id
     -- A late arrival uses its own key so it cannot replace a companion's pending cleanup.
     self.cleanup[entry.cleanupKey or id] = {actor = object, uid = entry.uid, tribe = entry.tribe,
@@ -826,10 +863,10 @@ function Companions:retryCleanup(ctx, now)
             if not self.speedRestores[pending.uid] then
                 pending.tries = (pending.tries or 0) + 1
                 self.native:unmark(pending.actor, pending.uid)
-                if Actor.destroy(pending.actor) then
+                if Actor.destroy(pending.actor, self.env) then
                     self.cleanup[id] = nil
                 elseif pending.tries >= 5 then
-                    Actor.visibility(pending.actor, true)
+                    Actor.visibility(pending.actor, true, self.env)
                     self.cleanup[id] = nil
                     self.log:write("cleanup_abandoned:" .. id, "Released un-destroyable actor for " .. id)
                 elseif pending.uid and pending.tribe then
@@ -915,11 +952,16 @@ function Companions:beginSpawn(id, ctx, form, internal, guestRow, guestRole)
     local move = Actor.call(ctx.pawn, "GetMovementComponent")
     if Actor.call(move, "IsMovingOnGround") ~= true then return nil, "not_grounded" end
     local times = {}
+    local classChecked = false
     local available = guestRow ~= nil or timed(self, times, "class", function()
-        if def.dlc then return self:resolveDlc(def) end
+        if def.dlc then
+            classChecked = true
+            return self:resolveDlc(def)
+        end
         if def.classUnconfirmed then
+            classChecked = true
             if self.native:resolveClass(def, false) ~= nil then return true end
-            return type(self.env.LoadAsset) == "function"
+            return self.env.LoadAsset ~= nil
         end
         return true -- The native create path loads characters asynchronously by table ID.
     end)
@@ -956,7 +998,8 @@ function Companions:beginSpawn(id, ctx, form, internal, guestRow, guestRole)
     else
         entry = self:entry(id, nil, def.form, nil, guestRow and def)
     end
-    local candidates = timed(self, times, "watch", self.native.watchSpawn, self.native, def, point)
+    local skipWatchLookup = classChecked and self.native.classes[def.classPath] ~= true
+    local candidates = timed(self, times, "watch", self.native.watchSpawn, self.native, def, point, skipWatchLookup)
     if not candidates then
         if not worldSpawn then self.entries[id], self.statusDirty = nil, true end
         self:spawnLog(def, times, "spawn_failed")
@@ -1046,7 +1089,11 @@ function Companions:claim(spawn, ctx, candidates, fallback, late)
                     if not bestDistance or distance < bestDistance then
                         best, bestDistance, bestAddress = object, distance, addr
                     end
+                elseif def.characterRow and tribe == "Monster" then
+                    self.hostilePeers[def.characterRow], self.nextImpactCheck = object, nil
                 end
+            elseif def.characterRow and pos and Actor.tribe(object) == "Monster" then
+                self.hostilePeers[def.characterRow], self.nextImpactCheck = object, nil
             end
         end
     end
@@ -1143,10 +1190,10 @@ function Companions:pollSpawn(spawn, ctx, state, now, interrupted)
                     uid = worldUid, actor = object, row = def.characterRow, role = spawn.role,
                     tribe = actualTribe, worldKey = ctx.worldKey,
                 }
-                self.statusDirty = true
+                self.statusDirty, self.nextImpactCheck = true, nil
                 return true, "ok", {row = def.characterRow, role = spawn.role, count = #self.worldSpawns}
             end
-            entry.actor, entry.claimedAt = object, now
+            entry.actor, entry.claimedAt, self.nextImpactCheck = object, now, nil
             self:syncOwnedAddresses()
             local marked, reason = timed(self, times, "tag_tribe", self.native.mark, self.native,
                 object, entry.uid, entry.tribe)
@@ -1382,13 +1429,14 @@ function Companions:act(cmd, id, args, ctx, now)
             entry.follow:resetMotion()
             Actor.stop(entry.actor, "SC dismiss")
             self.native:unmark(entry.actor, entry.uid)
-            if not Actor.destroy(entry.actor) then
+            if not Actor.destroy(entry.actor, self.env) then
                 self.native:mark(entry.actor, entry.uid, entry.tribe)
-                entry.installed = nil
+                entry.installed, entry.installedSense = nil, nil
                 return false, "dismiss_failed"
             end
         end
         if entry then Actor.forgetController(entry.actor) end
+        self.nextImpactCheck = nil
         self:deactivate(id)
         self:syncOwnedAddresses()
         self.log:write("state:" .. id, id .. " dismissed", "dismissed")
@@ -1417,14 +1465,14 @@ function Companions:act(cmd, id, args, ctx, now)
         entry.skills = skills
         if #skills == 0 then return false, "passive_only" end
     end
-    entry.nativeCooldownUntil, entry.vetoCooldownUntil = nil, nil
+    entry.nativeCooldownUntil, entry.vetoCooldownUntil, entry.vetoEvePos = nil, nil, nil
     local mode = self:wantedTree(entry, args.stance, now)
     local ok, detail = true
     if not entry.follow:isRegrouping() then ok, detail = self:install(entry, mode) end
     if not ok then
         -- The old graph is still intact on a readback failure. On an engine
         -- install failure, the next survey can recover the selected stance.
-        entry.installed = nil
+        entry.installed, entry.installedSense = nil, nil
         return false, "tree_failed", {detail = detail}
     end
     entry.requested = args.stance
@@ -1775,6 +1823,9 @@ function Companions:recordJob(now, ok, code, data)
                 if job.revive and retry then
                     job.revive.restoreAt = now + 2
                     self.entries[id], self.statusDirty = job.revive, true
+                elseif entry and entry.state == "down" and not job.revive then
+                    -- Keep an existing downed companion on her revive timer if a queued
+                    -- command or map change aborts before reviving her.
                 else
                     entry = entry or self:entry(id, nil, snap and snap.form or nil)
                     self:transition(entry, "lost")
@@ -1928,7 +1979,7 @@ end
 function Companions:changeWorld(key)
     if self.worldKey and self.worldKey ~= key then
         if self.skills then
-            self.skills.task, self.skills.failures = nil, nil
+            self.skills.task, self.skills.failures, self.skills.retryAt = nil, nil, nil
         end
         for path, asset in pairs(self.treeAssets) do
             if asset == false or not Actor.valid(asset) then self.treeAssets[path] = nil end
@@ -1947,7 +1998,8 @@ function Companions:changeWorld(key)
             end
         end
         self:retireWorldSpawns(self.worldSpawns, self.worldKey, "SC world changed")
-        self.worldSpawns = {}
+        self.worldSpawns, self.hostilePeers = {}, {}
+        self.impact:resetWorld()
         if self.job then
             self.spawn = nil
             while self.job do self:recordJob(self.clock(), false, "world_changed") end
@@ -1959,6 +2011,7 @@ function Companions:changeWorld(key)
         self.playableSince, self.lastEve, self.lastEveAt, self.inBattle, self.hookBattle = nil, nil, nil, false, false
         self.travelEve, self.recentCinematicUntil = nil, nil
         self.lastEveSkill, self.specialSince, self.normalSince, self.movementWaiting = nil, nil, nil, nil
+        self.nextImpactCheck = nil
         self.statusDirty = true
     end
     self.worldKey = key
@@ -2036,7 +2089,7 @@ function Companions:recoverEntry(id, prior, ctx, state, eve, now)
     end
     entry.actor, entry.skills, entry.auditPending = best, skills or {}, auditPending
     entry.lastTeleport, entry.expectedActorType = prior.lastTeleport, prior.expectedActorType
-    entry.holding = prior.holding
+    entry.holding, self.nextImpactCheck = prior.holding, nil
     self:syncOwnedAddresses()
     local ok = self.native:mark(best, prior.uid, entry.tribe)
     if not ok then
@@ -2075,7 +2128,8 @@ function Companions:lose(entry, now, destroy, down)
     entry.actor, entry.hidden, entry.distance = nil, false, 0
     entry.holding, entry.returnWarped, entry.peerIgnored = nil, nil, nil
     entry.unitBattle, entry.hookUnitBattle, entry.unitBattleUntil, entry.hasValidLock = nil, nil, nil, nil
-    entry.nativeCooldownUntil, entry.eveLeaving = nil, nil
+    entry.nativeCooldownUntil, entry.vetoCooldownUntil, entry.vetoEvePos, entry.eveLeaving = nil, nil, nil, nil
+    self.nextImpactCheck = nil
     self:syncOwnedAddresses()
     if isGuestSlot(id) then
         if down then
@@ -2117,7 +2171,7 @@ function Companions:followActions(entry, ctx, now, desired, actions, position)
                     if value == "passive" and entry.installed then
                         Actor.stopMove(entry.actor)
                         Actor.stop(entry.actor, "SC disengage")
-                        entry.installed = nil
+                        entry.installed, entry.installedSense = nil, nil
                     end
                 end
                 canMove = ok and entry.installed ~= "native"
@@ -2176,7 +2230,7 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
             local _, actions = entry.follow:step({now = now, cinematic = true, hidden = false})
             self:followActions(entry, ctx, now, "hidden", actions)
             Actor.stop(entry.actor, "SC cinematic")
-            if Actor.visibility(entry.actor, true) then
+            if Actor.visibility(entry.actor, true, self.env) then
                 entry.hidden = true
                 self:transition(entry, "hidden")
             end
@@ -2211,11 +2265,11 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
             entry.follow:resetMotion(true)
             entry.movementStopped = true
         end
-        if entry.installed ~= "passive" and skill ~= true and now >= (entry.treeRetryAt or -math.huge) then
+        if (entry.installed ~= "passive" or entry.installedSense) and skill ~= true and now >= (entry.treeRetryAt or -math.huge) then
             entry.def.canSense = false
             if not self:install(entry, "passive") then
                 Actor.stop(entry.actor, "SC traversal")
-                entry.installed, entry.treeRetryAt = nil, now + 2
+                entry.installed, entry.installedSense, entry.treeRetryAt = nil, nil, now + 2
             end
         end
         if not entry.hidden then self:transition(entry, entry.holding and "holding" or "idle") end
@@ -2228,13 +2282,13 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
         end
         if entry.returnWarped and now >= (entry.treeRetryAt or -math.huge) then
             local mode = entry.follow:isRegrouping() and "passive" or self:wantedTree(entry, entry.requested, now)
-            if self:install(entry, mode) and Actor.visibility(entry.actor, false) then
+            if self:install(entry, mode) and Actor.visibility(entry.actor, false, self.env) then
                 self:syncAppearance(entry)
                 entry.hidden, entry.returnWarped = false, nil
                 self:transition(entry, entry.holding and "holding" or "following")
             else
                 Actor.stop(entry.actor, "SC restore failed")
-                Actor.visibility(entry.actor, true)
+                Actor.visibility(entry.actor, true, self.env)
                 entry.treeRetryAt = now + 2
             end
         end
@@ -2275,10 +2329,14 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
         and ((view.eve.X - position.X) * vel.X + (view.eve.Y - position.Y) * vel.Y) > 0
         and distance2 > (radius + 120) ^ 2
     entry.eveLeaving = movingAway and entry.hasValidLock ~= true and skill ~= true
-    if view.battle and entry.vetoCooldownUntil and entry.lastVeto == "leash" then
-        entry.vetoCooldownUntil = nil
+    if (view.battle or entry.unitBattle) and (entry.vetoCooldownUntil or entry.vetoEvePos) and entry.lastVeto == "leash" then
+        entry.vetoCooldownUntil, entry.vetoEvePos = nil, nil
+    elseif entry.vetoEvePos and Actor.distance2(view.eve, entry.vetoEvePos) >= 450 * 450 then
+        entry.vetoEvePos = nil
     end
-    local vetoCooling = entry.vetoCooldownUntil ~= nil and now < entry.vetoCooldownUntil
+    local vetoCooling = (entry.vetoCooldownUntil ~= nil and now < entry.vetoCooldownUntil)
+        or (not view.battle and not entry.unitBattle and entry.vetoEvePos ~= nil)
+    if vetoCooling and guest then entry.def.canSense = false end
     local checkLock = not vetoCooling and guest and entry.guestTree ~= nil and entry.requested == true
         and now >= (entry.nativeCooldownUntil or -math.huge) and not entry.follow:isRegrouping()
     local mode = vetoCooling and "passive" or self:wantedTree(entry, entry.requested, now)
@@ -2295,6 +2353,7 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
     end
     if blocked then
         entry.hookUnitBattle, entry.unitBattleUntil, entry.unitBattle = false, nil, false
+        if guest then entry.def.canSense = false end
         if blocked ~= entry.lastVeto then
             self.log:write("target:" .. slotId, slotId .. " target veto: " .. blocked,
                 blocked .. ":" .. tostring(entry.lockTarget))
@@ -2302,19 +2361,29 @@ function Companions:surveyEntry(entry, ctx, state, view, now)
         if mode == "native" or entry.installed == "native" or entry.nativeTree or entry.guestTree then
             entry.nativeCooldownUntil = now + (guest and 3 or 5)
         end
-        if blocked == "leash" then entry.vetoCooldownUntil = now + (view.battle and 3 or 5) end
+        if blocked == "leash" then
+            entry.vetoCooldownUntil = now + (view.battle and 1.5 or 5)
+            if not view.battle and not entry.unitBattle then
+                entry.vetoEvePos = {X = view.eve.X, Y = view.eve.Y, Z = view.eve.Z}
+            end
+        end
         mode = "passive"
-        if entry.installed ~= mode and (blocked == "friendly" or not skill)
+        if (entry.installed ~= mode or entry.installedSense) and (blocked == "friendly" or not skill)
             and now >= (entry.treeRetryAt or -math.huge) then
             Actor.stopMove(entry.actor)
             entry.follow:resetMotion(true)
             if not self:install(entry, mode) then
                 Actor.stop(entry.actor, "SC unsafe target")
-                entry.installed, entry.treeRetryAt = nil, now + 2
+                entry.installed, entry.installedSense, entry.treeRetryAt = nil, nil, now + 2
             end
         end
     end
     entry.lastVeto = blocked or nil
+    if not blocked and guest and mode == "passive" and entry.installed == "passive"
+        and (entry.def.canSense == true) ~= (entry.installedSense == true)
+        and not entry.follow:isRegrouping() and now >= (entry.treeRetryAt or -math.huge) then
+        if not self:install(entry, "passive") then entry.treeRetryAt = now + 2 end
+    end
     local combatSolid = view.battle == true or hasEnemy == true or entry.unitBattle == true
     self:ensurePassThrough(entry, ctx.pawn, now, combatSolid)
     local observeCombat = not guest or entry.installed == "native" and mode == "native"
@@ -2455,6 +2524,55 @@ function Companions:survey(ctx, state, now)
     end
 end
 
+function Companions:syncImpact(ctx, now)
+    if self.suspended then return end
+    now = now or self.clock()
+    if not self.impact:hasIncompleteWork() and now < (self.nextImpactCheck or -math.huge) then
+        return
+    end
+    if self.skills and self.skills.tables then
+        self.impact:primeTables(self.skills.tables.skills, nil)
+    end
+    local wanted
+    if self.config.reduce_impact ~= false then
+        wanted = {}
+        local blocked = {}
+        for _, item in ipairs(self.worldSpawns) do
+            if item and item.row and Actor.valid(item.actor) and Actor.inWorld(item.actor, ctx)
+                and not Actor.hidden(item.actor) then
+                blocked[item.row] = true
+            end
+        end
+        for rowKey, hostile in pairs(self.hostilePeers) do
+            if Actor.valid(hostile) and Actor.inWorld(hostile, ctx) and not Actor.hidden(hostile)
+                and not Actor.taggedUid(hostile) and Actor.tribe(hostile) == "Monster" then
+                local pos = Actor.position(hostile)
+                local evePos = Actor.position(ctx.pawn)
+                if pos and evePos and Actor.distance2(pos, evePos) <= DOWN_DISTANCE2 then
+                    blocked[rowKey] = true
+                else
+                    self.hostilePeers[rowKey] = nil
+                end
+            else
+                self.hostilePeers[rowKey] = nil
+            end
+        end
+        for _, id in ipairs(Roster.order) do
+            local entry = self.entries[id]
+            local rowKey = entry and entry.def and entry.def.characterRow
+            if rowKey and not blocked[rowKey] and owns(entry.actor, entry.uid, ctx.worldKey) then
+                wanted[rowKey] = true
+            end
+        end
+    end
+    self.impact:sync(wanted)
+    if not self.impact:hasIncompleteWork() then
+        self.nextImpactCheck = now + 0.25
+    else
+        self.nextImpactCheck = nil
+    end
+end
+
 -- Cold skill data must never keep a summon in the command queue. A verified
 -- ally follows with the passive graph while its own approved moves are prepared.
 function Companions:advanceSkillAudit(ctx)
@@ -2472,6 +2590,7 @@ function Companions:advanceSkillAudit(ctx)
             nextEntry.skills, nextEntry.auditPending, self.statusDirty = skills, false, true
             self.log:write(nil, ("Companion %s ready: %d audited attacks"):format(nextEntry.def.id, #skills))
         end
+        return true
     end
 end
 
@@ -2576,6 +2695,7 @@ function Companions:pump(ctx, state, writeSlot)
             elseif key.name == "hold" or key.name == "cycle_stance" or key.name == "toggle_pass_through"
                 or key.name == "summon_last_codex" or key.name == "clear_codex" then
                 self:command(key.name, key.args or {})
+                if self.job then self.job.internal = true end
             else
                 self:newJob(cmd, {id}, {}, now, true)
             end
@@ -2607,7 +2727,12 @@ function Companions:pump(ctx, state, writeSlot)
             end
         end
     end
-    if ctx and state == "playable" and not self.auditStepped then self:advanceSkillAudit(ctx) end
+    if ctx and state == "playable" and not self.auditStepped then
+        self.auditStepped = self:advanceSkillAudit(ctx) == true
+    end
+    if ctx and state == "playable" and not self.spawn and not self.auditStepped then
+        self:syncImpact(ctx, now)
+    end
     self:refreshBattleHook()
     self:persist(now, writeSlot)
 end

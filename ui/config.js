@@ -18,7 +18,11 @@
   };
 
   function bindings(defaultKeys, inputKeys, device) {
-    const keys = {...defaultKeys, ...inputKeys};
+    const src = inputKeys && typeof inputKeys === "object" ? inputKeys : {};
+    const keys = {...defaultKeys};
+    for (const action of [...Object.keys(defaultKeys), "hold_all"]) {
+      if (typeof src[action] === "string" && src[action]) keys[action] = src[action];
+    }
     for (const [action, value] of Object.entries(keys)) {
       if (action !== "modifier" && typeof value === "string" && value.toLowerCase() === "none") keys[action] = "None";
     }
@@ -31,38 +35,60 @@
   }
 
   function companion(id, overrides = {}) {
-    const survival = {regen: true, regen_rate: 2, revive: true, revive_delay: 20, ...overrides.survival};
-    if (Number.isInteger(survival.regen_rate) && survival.regen_rate > 10 && survival.regen_rate <= 20) {
+    const rawSurvival = overrides?.survival && typeof overrides.survival === "object" ? overrides.survival : {};
+    const survival = {
+      regen: typeof rawSurvival.regen === "boolean" ? rawSurvival.regen : true,
+      regen_rate: Number.isInteger(rawSurvival.regen_rate) ? rawSurvival.regen_rate : 2,
+      revive: typeof rawSurvival.revive === "boolean" ? rawSurvival.revive : true,
+      revive_delay: Number.isInteger(rawSurvival.revive_delay) ? rawSurvival.revive_delay : 20,
+    };
+    if (survival.regen_rate > 10 && survival.regen_rate <= 20) {
       survival.regen_rate = 10;
     }
+    const rawDaily = overrides?.scaling?.daily && typeof overrides.scaling.daily === "object" ? overrides.scaling.daily : {};
+    const rawBoss = overrides?.scaling?.boss && typeof overrides.scaling.boss === "object" ? overrides.scaling.boss : {};
     const base = {
-      form: forms[id], stance: "retaliate", follow: "mid", sprint: true, regroup: true,
-      ...overrides,
+      form: typeof overrides.form === "string" ? overrides.form : forms[id],
+      stance: typeof overrides.stance === "string" ? overrides.stance : "retaliate",
+      follow: typeof overrides.follow === "string" ? overrides.follow : "mid",
+      sprint: typeof overrides.sprint === "boolean" ? overrides.sprint : true,
+      regroup: typeof overrides.regroup === "boolean" ? overrides.regroup : true,
       survival,
       scaling: {
-        daily: {damage: 100, taken: 100, ...overrides.scaling?.daily},
-        boss: {damage: 120, taken: 70, ...overrides.scaling?.boss},
+        daily: {
+          damage: Number.isInteger(rawDaily.damage) ? rawDaily.damage : 100,
+          taken: Number.isInteger(rawDaily.taken) ? rawDaily.taken : 100,
+        },
+        boss: {
+          damage: Number.isInteger(rawBoss.damage) ? rawBoss.damage : 120,
+          taken: Number.isInteger(rawBoss.taken) ? rawBoss.taken : 70,
+        },
       },
     };
     if (id === "scarlet") base.hide_hat = typeof overrides.hide_hat === "boolean" ? overrides.hide_hat : false;
-    else delete base.hide_hat;
     return base;
   }
 
   function defaults(input = {}) {
+    const src = input && typeof input === "object" ? input : {};
+    const defaultStance = typeof src.default_stance === "string" ? src.default_stance : "retaliate";
+    const defaultSprint = typeof src.sprint === "boolean" ? src.sprint : true;
     return {
-      default_stance: "retaliate", sprint: true, restore_squad: false, pass_through: true, native_ai: true, disable_grabs: true,
-      ...input,
-      native_ai: typeof input.native_ai === "boolean" ? input.native_ai : true,
-      disable_grabs: typeof input.disable_grabs === "boolean" ? input.disable_grabs : true,
-      notices: typeof input.notices === "boolean" ? input.notices : true,
-      tribe_mode: input.tribe_mode === "drone" ? "drone" : "npc",
+      default_stance: defaultStance,
+      sprint: defaultSprint,
+      restore_squad: typeof src.restore_squad === "boolean" ? src.restore_squad : false,
+      pass_through: typeof src.pass_through === "boolean" ? src.pass_through : true,
+      native_ai: typeof src.native_ai === "boolean" ? src.native_ai : true,
+      disable_grabs: typeof src.disable_grabs === "boolean" ? src.disable_grabs : true,
+      reduce_impact: typeof src.reduce_impact === "boolean" ? src.reduce_impact : true,
+      notices: typeof src.notices === "boolean" ? src.notices : true,
+      tribe_mode: src.tribe_mode === "drone" ? "drone" : "npc",
       keys: {
-        keyboard: bindings(keyboard, input.keys?.keyboard, "keyboard"),
-        gamepad: bindings(gamepad, input.keys?.gamepad, "gamepad"),
+        keyboard: bindings(keyboard, src.keys?.keyboard, "keyboard"),
+        gamepad: bindings(gamepad, src.keys?.gamepad, "gamepad"),
       },
       companions: Object.fromEntries(ids.map(id => [id, companion(id, {
-        stance: input.default_stance ?? "retaliate", sprint: input.sprint ?? true, ...input.companions?.[id],
+        stance: defaultStance, sprint: defaultSprint, ...src.companions?.[id],
       })])),
     };
   }

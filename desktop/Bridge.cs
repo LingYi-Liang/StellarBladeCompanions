@@ -235,17 +235,19 @@ namespace StellarBladeCompanions
                 return Task.FromResult(new RuntimeResult(false, "invalid_request"));
             var copiedArgs = new Dictionary<string, object>(arguments, StringComparer.Ordinal);
             CancellationToken cancel = shutdown.Token;
-            return Task.Run(() => SendCoreAsync(cmd, copiedArgs, cancel));
+            var submitted = ReadState(root, DateTimeOffset.UtcNow);
+            if (!submitted.connected || cancel.IsCancellationRequested)
+                return Task.FromResult(new RuntimeResult(false, "offline"));
+            Task waitTask = commands.WaitAsync(cancel);
+            return Task.Run(() => SendCoreAsync(cmd, copiedArgs, submitted.Session, waitTask, cancel));
         }
 
-        async Task<RuntimeResult> SendCoreAsync(string cmd, Dictionary<string, object> arguments, CancellationToken cancel)
+        async Task<RuntimeResult> SendCoreAsync(string cmd, Dictionary<string, object> arguments,
+            string submittedSession, Task waitTask, CancellationToken cancel)
         {
-            var submitted = ReadState(root, DateTimeOffset.UtcNow);
-            if (!submitted.connected || cancel.IsCancellationRequested) return new RuntimeResult(false, "offline");
-
             try
             {
-                await commands.WaitAsync(cancel).ConfigureAwait(false);
+                await waitTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException) { return new RuntimeResult(false, "offline"); }
 
@@ -255,7 +257,7 @@ namespace StellarBladeCompanions
                 if (cancel.IsCancellationRequested) return new RuntimeResult(false, "offline");
                 var current = ReadState(root, DateTimeOffset.UtcNow);
                 if (!current.connected) return new RuntimeResult(false, "offline");
-                if (current.Session != submitted.Session) return new RuntimeResult(false, "session_mismatch");
+                if (current.Session != submittedSession) return new RuntimeResult(false, "session_mismatch");
 
                 var inbox = Path.Combine(root, "inbox.json");
                 var id = Guid.NewGuid().ToString("N");

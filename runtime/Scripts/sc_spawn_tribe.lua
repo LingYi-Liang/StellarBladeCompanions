@@ -66,7 +66,7 @@ local function rowStances(row)
     local okDefault, defaultAlias = pcall(function() return row.DefaultStanceAlias end)
     if okDefault then add(defaultAlias) end
     local okList, list = pcall(function() return row.StanceAliasArray end)
-    if okList and (type(list) == "table" or type(list) == "userdata") then
+    if okList and (type(list) == "table" or (type(list) == "userdata" and (type(list.IsValid) ~= "function" or list:IsValid()))) then
         local n = type(list.GetArrayNum) == "function" and list:GetArrayNum() or #list
         for i = 1, (math.tointeger(n) or 0) do add(list[i]) end
     end

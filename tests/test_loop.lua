@@ -97,3 +97,24 @@ local fallback = Loop.new{clock = now, log = log, perf = perf}
 assert(fallback:start() and fallback:frameMode() == "delay_16ms")
 Loop.clear()
 assert(table.concat(canceled, ",") == "1,2,3,4,5,6")
+
+-- Re-entrant reload from inside a live timer callback must reuse native handles
+-- without calling CancelDelayedAction or LoopInGameThread* mid-iteration.
+do
+    local reentrantHit = 0
+    local first = Loop.new{clock = now, log = log, perf = perf}
+    local second = Loop.new{clock = now, log = log, perf = perf}
+    second:pump("reloaded", function() reentrantHit = reentrantHit + 1 end)
+    first:pump("reload", function()
+        assert(second:start(100))
+    end)
+    assert(first:start(100))
+    local regBefore, cancelBefore = #registered, #canceled
+    registered[regBefore - 1].callback()
+    assert(#registered == regBefore and #canceled == cancelBefore,
+        "re-entrant reload inside callback must not mutate native timer array")
+    registered[regBefore - 1].callback()
+    assert(reentrantHit == 1)
+    Loop.clear()
+    assert(#canceled == cancelBefore + 2)
+end

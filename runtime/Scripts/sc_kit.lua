@@ -17,7 +17,7 @@ end
 
 local function call(object, method, ...)
     local ok, fn = pcall(get, object, method)
-    if not ok or type(fn) ~= "function" then return nil end
+    if not ok or fn == nil then return nil end
     local called, value = pcall(fn, object, ...)
     if called then return value, true end
 end
@@ -69,7 +69,7 @@ function Kit.full(object)
 end
 
 function Kit.find(path)
-    if type(path) ~= "string" or type(StaticFindObject) ~= "function" then return nil end
+    if type(path) ~= "string" or StaticFindObject == nil then return nil end
     local ok, object = pcall(StaticFindObject, path)
     if ok and valid(object) then return object end
 end

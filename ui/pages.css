@@ -125,6 +125,43 @@
   font-size: 12px;
 }
 
+.pad-picker {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--teal) 50%, var(--line-2));
+  background: rgba(255, 255, 255, .82);
+}
+
+.pad-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pad-cancel {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.pad-picker-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pad-pick {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 9px;
+  font: 600 11px var(--mono);
+}
+
 .path-form {
   display: grid;
   grid-template-columns: minmax(100px, 1fr) auto auto;

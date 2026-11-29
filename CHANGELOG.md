@@ -1,5 +1,27 @@
 # 更新记录 / Changelog
 
+## 2.3.6（2026-11-29）
+
+### 中文
+
+- **新增「减弱同伴击退与硬直」开关（默认开启）**：「设置 → 小队偏好」新增「减弱同伴击退与硬直」开关，大幅降低同伴连招把敌人推远的距离与连续打出硬直的频率，便于伊芙贴身输出并让首领正常出招反击；关闭后恢复原版受击反馈（同场存在敌方同名首领时自动暂停全局衰减，确保敌方首领招式不受影响）。
+- **手柄键位直选录制与 R2 扳机兼容**：热键录制新增手柄键位直选面板（含 `RT / R2`、`LT / L2` 等双平台标识），支持 PlayStation 手柄直连，并拦截桌面控制器布局将 `R2` 映射为鼠标左键引发的录制自取消与界面位移。
+- **彻底修复「同伴不会被攻击」失效**：开启后为同伴同步施加免伤免受击与禁锁定保护，即使经过角色复生或反复切换策略也能稳定生效，敌人挥砍不再挂擦或击倒同伴，也绝不会因受击反击而转火同伴。
+- **彻底修复战斗中敌我原地站立不动**：消除中远距离（26–48 米）追击死区，关闭多人围攻时的路径中断误判，扩大大型首领近战起手距离，并解除同伴高频打断造成的敌人出招卡死。
+- **修复红莲重生泛粉红光与地图残留黑烟特效**：修复红莲战败倒地后重新归队时偶发全身持续泛粉红光的问题，并在同伴与图鉴角色解散、换装重刷或离场时彻底回收其挂载的浓烟、光环粒子与循环音效，杜绝地图特效残留。
+- **全链路防卡顿与桌面端稳定性升级**：将换图时的招式参数还原耗时从数秒压缩至约 `3ms`，优化客串角色载入与桌面助手后台写盘、目录选择与排队同步，全程零卡死、零掉帧。
+
+### English
+
+- **Reduce Companion Knockback & Stagger Toggle (On by Default)**: Added **Reduce companion knockback & stagger** in **Settings → Squad preferences**, preventing companion combos from pushing enemies out of EVE's melee range or stagger-locking Bosses nonstop while preserving full damage (automatically paused during mirror Boss fights so enemy Bosses keep full stock hit impact).
+- **Controller Quick-Picker & R2 Hotkey Fix**: Added a controller button quick-picker during hotkey recording (with Xbox / PlayStation labels including `RT / R2` and `LT / L2`), raw PlayStation pad support, and zero-shift click protection when desktop controller layouts map `R2` to left mouse click.
+- **Complete "Enemies Ignore Companions" Protection**: Companions in this mode now receive full hit/damage immunity and lock-on suppression that persists reliably across respawns and live mode switches, so enemy swings pass harmlessly through them without triggering retaliation aggro.
+- **Eliminated Mid-Combat Standstills**: Closed the 26–48m pursuit dead-zone, disabled false broken-path aborts when multiple companions crowd a target, widened melee opener reach for large Bosses, and removed nonstop stagger-lock interruptions.
+- **Scarlet Pink Glow & Lingering Map Smoke Cleanup**: Fixed Scarlet occasionally glowing bright pink permanently after rejoining from a defeat, and explicitly cleaned up body smoke, aura particles, and looping audio when dismissing or reloading Beast Raven and Codex units so nothing lingers on the map.
+- **End-to-End Zero-Hitch Hardening**: Cut map-transition impact restoration from seconds down to ~`3ms`, eliminated cold guest load stalls, and moved desktop config writes and folder dialogs off the UI path for smooth, stutter-free play.
+
+---
+
 ## 2.3.5（2026-11-28）
 
 ### 中文

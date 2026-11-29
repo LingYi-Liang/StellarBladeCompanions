@@ -36,7 +36,7 @@ function Keys:configure(config)
         local index = name:lower()
         local old = previous[index]
         local entry = {name = name, action = action, fkey = old and old.fkey,
-            nextPress = old and old.nextPress or -math.huge}
+            axisKey = old and old.axisKey, nextPress = old and old.nextPress or -math.huge}
         byName[index] = entry
         return entry
     end
@@ -58,8 +58,8 @@ local function valid(controller)
 end
 
 local TRIGGER_AXIS = {
-    Gamepad_LeftTrigger = "Gamepad_LeftTriggerAxis",
-    Gamepad_RightTrigger = "Gamepad_RightTriggerAxis",
+    gamepad_lefttrigger = "Gamepad_LeftTriggerAxis",
+    gamepad_righttrigger = "Gamepad_RightTriggerAxis",
 }
 
 local function inputKeyDown(controller, fkey)
@@ -75,7 +75,7 @@ local function readKey(env, controller, entry)
         local ok, name = pcall(env.FName, entry.name)
         if not ok or not name then return nil end
         entry.fkey = {KeyName = name}
-        local axisName = TRIGGER_AXIS[entry.name]
+        local axisName = TRIGGER_AXIS[entry.name:lower()]
         if axisName then
             local axisOk, axisFName = pcall(env.FName, axisName)
             if axisOk and axisFName then entry.axisKey = {KeyName = axisFName} end

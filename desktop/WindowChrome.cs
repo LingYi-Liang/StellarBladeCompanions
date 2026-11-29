@@ -38,7 +38,11 @@ namespace StellarBladeCompanions
         {
             using (var current = Process.GetCurrentProcess())
             {
-                foreach (var other in Process.GetProcessesByName(current.ProcessName))
+                Process[] processes = null;
+                try { processes = Process.GetProcessesByName(current.ProcessName); }
+                catch (InvalidOperationException) { return; }
+                catch (System.ComponentModel.Win32Exception) { return; }
+                foreach (var other in processes)
                 using (other)
                 {
                     try
@@ -51,6 +55,7 @@ namespace StellarBladeCompanions
                         SetForegroundWindow(handle);
                     }
                     catch (InvalidOperationException) { } // The prior instance can exit during an update.
+                    catch (System.ComponentModel.Win32Exception) { }
                 }
             }
         }

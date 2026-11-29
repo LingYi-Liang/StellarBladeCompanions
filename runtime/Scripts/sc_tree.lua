@@ -14,10 +14,19 @@ local BOSS_FINISHER_MAX_HP = 25000
 local BOSS_FINISHER_HP_RATE = 2.5
 local NOT_TARGETED = "NotTargeted_Infinite"
 local NOT_TARGETED_DISPEL = "NotTargeted_Dispel"
-local UNTARGETABLE_ON_KEY = "SC_UntargetableOn"
-local UNTARGETABLE_OFF_KEY = "SC_UntargetableOff"
+local NO_DAMAGE_NO_HIT = "NoDamageNoHitImmuneAbnormal_Infinite"
+local NO_DAMAGE_NO_HIT_DISPEL = "NoDamageNoHitImmuneAbnormal_Dispel"
+local TARGET_POLICY_TOKEN_KEY = "SC_TargetPolicyToken"
+local NOT_EQUAL = 1
 local AT_MOST, ABOVE, AT_LEAST = 3, 4, 5
-local CHASE_RANGE = 2600
+local CHASE_RANGE = 4800
+local HEAVY_SKILLS = {
+    M_Raven_BurstAreaSlash = true,
+    M_Scarlet_KickStamp = true,
+    M_Scarlet_JumpStampSlash = true,
+    M_Scarlet_BlinkCut = true,
+    M_Tachy_FlyStamp = true,
+}
 local DASH_TIMER = "SC_Timer_Dash"
 local DASH_INITIALIZED = "SC_DashInitialized"
 local paths = {
@@ -161,7 +170,7 @@ end
 local function moveToTarget(tree, name, approach)
     return construct("move", tree, name, {
         MoveState = 2, DistanceOfApproach = approach, bSubTarget = false,
-        bIgnoreDistanceOfApproachWhenBlocking = true, bCheckBrokenPath = true, bBackgroundTask = false,
+        bIgnoreDistanceOfApproachWhenBlocking = true, bCheckBrokenPath = false, bBackgroundTask = false,
     })
 end
 
@@ -173,13 +182,22 @@ local function useSkill(tree, name, skill, postStep)
     return hit
 end
 
-local function waitAfterAttack(tree, name, fallback)
+local function waitAfterAttack(tree, name, fallback, definition, reduceImpact)
+    local minTime, maxTime
+    if reduceImpact == true then
+        local boss = definition and definition.boss == true
+        minTime = boss and 0.85 or 0.45
+        maxTime = boss and 1.55 or 0.90
+    else
+        minTime = fallback and 0.15 or 0.08
+        maxTime = fallback and 0.35 or 0.2
+    end
     return construct("waitRandom", tree, name, {
-        MinTime = fallback and 0.15 or 0.08, MaxTime = fallback and 0.35 or 0.2, bReturnSucceeded = true,
+        MinTime = minTime, MaxTime = maxTime, bReturnSucceeded = true,
     })
 end
 
-local function approvedGroups(definition, skills)
+local function approvedGroups(definition, skills, reduceImpact)
     local approved = {}
     for _, skill in ipairs(skills) do
         assert(type(skill) == "string" and skill ~= "", "Invalid audited skill name")
@@ -195,13 +213,19 @@ local function approvedGroups(definition, skills)
                 if not approved[skill] then break end
                 names[#names + 1] = skill
             end
-            if #names > 0 then groups[#groups + 1] = { skills = names, range = group.range, weight = group.weight } end
+            if #names > 0 then
+                local weight = group.weight
+                if reduceImpact == true and #names == 1 and HEAVY_SKILLS[names[1]] then
+                    weight = math.max(2, math.floor(weight / 2))
+                end
+                groups[#groups + 1] = { skills = names, range = group.range, weight = weight }
+            end
         end
     end
     local dash = combat and combat.dash
     local fallback = #groups == 0
     if fallback then
-        local range = math.max(480, (combat and combat.approach or 200) + 280)
+        local range = math.max(580, (combat and combat.approach or 200) + 380)
         for _, skill in ipairs(definition.skills or skills) do
             if approved[skill] and (not dash or skill ~= dash.skill) then
                 groups[#groups + 1] = { skills = {skill}, range = range, weight = 1 }
@@ -211,7 +235,7 @@ local function approvedGroups(definition, skills)
     return groups, dash and approved[dash.skill] and dash, fallback
 end
 
-local function buildMelee(tree, approach, groups, fallback, holding)
+local function buildMelee(tree, approach, groups, fallback, holding, definition, reduceImpact)
     local melee = construct("sequence", tree, "SC_Melee")
     local first = 1
     if not holding then
@@ -251,35 +275,37 @@ local function buildMelee(tree, approach, groups, fallback, holding)
         remainingWeight = remainingWeight - group.weight
     end
     appendChild(melee, first, "ChildComposite", selector)
-    appendChild(melee, first + 1, "ChildTask", waitAfterAttack(tree, "SC_MeleeWait", fallback))
+    appendChild(melee, first + 1, "ChildTask", waitAfterAttack(tree, "SC_MeleeWait", fallback, definition, reduceImpact))
     return melee
 end
 
-local function appendDash(tree, targets, dash, firstSlot)
+local function appendDash(tree, targets, dash, firstSlot, definition, reduceImpact, dashToken)
     -- The stock Tachy tree seeds the timer once and lets the availability
-    -- decorator use the cycle value on later visits.
+    -- decorator use the cycle value on later visits. Use a per-uid token with
+    -- NotEqual (1) so pooled Blackboard reuse re-seeds the timer cleanly.
+    local token = dashToken or 1
     local setup = construct("sequence", tree, "SC_DashSetup")
     appendChild(setup, 1, "ChildTask", construct("resetTimer", tree, "SC_DashReset", {
         KeyName = DASH_TIMER, SetInitialTimeValue = dash.first_delay, SetCycleTimeValue = dash.cooldown,
     }))
     appendChild(setup, 2, "ChildTask", construct("blackboardSet", tree, "SC_DashSetInitialized", {
-        KeyName = DASH_INITIALIZED, VarType = 0, IntValue = 1, bAdditive = false, bReturnSucceeded = true,
+        KeyName = DASH_INITIALIZED, VarType = 0, IntValue = token, bAdditive = false, bReturnSucceeded = true,
     }))
     local setupGuards = targetGuards(tree, "SC_DashSetup", ABOVE, CHASE_RANGE)
     setupGuards[#setupGuards + 1] = construct("blackboardCheck", tree, "SC_DashCheckInitialized", {
-        KeyName = DASH_INITIALIZED, ActorType = 0, CompareOP = 0, VarType = 0, IntValue = 0,
+        KeyName = DASH_INITIALIZED, ActorType = 0, CompareOP = NOT_EQUAL, VarType = 0, IntValue = token,
     })
     appendChild(targets, firstSlot, "ChildComposite", setup, setupGuards)
 
     local sequence = construct("sequence", tree, "SC_Dash")
-    -- Approach comfortably inside dash.max_range so float stop tolerance never
-    -- leaves the companion just outside the SC_DashHit range decorator.
-    local approach = math.max(dash.min_range + 50, dash.max_range - 50)
+    -- Stop well inside dash.max_range so AcceptanceRadius + capsule radii never leave
+    -- the companion outside the SC_DashHit <= dash.max_range decorator.
+    local approach = math.min(dash.max_range - 180, dash.min_range + 80)
     appendChild(sequence, 1, "ChildTask", moveToTarget(tree, "SC_MoveForDash", approach),
         targetGuards(tree, "SC_MoveForDash", ABOVE, CHASE_RANGE, dash.min_range))
     local guards = targetGuards(tree, "SC_DashHit", ABOVE, dash.max_range, dash.min_range)
     appendChild(sequence, 2, "ChildTask", useSkill(tree, "SC_DashHit", dash.skill, false), guards)
-    appendChild(sequence, 3, "ChildTask", waitAfterAttack(tree, "SC_DashWait"))
+    appendChild(sequence, 3, "ChildTask", waitAfterAttack(tree, "SC_DashWait", false, definition, reduceImpact))
     local gate = targetGuards(tree, "SC_DashGate", ABOVE, CHASE_RANGE, dash.min_range)
     gate[#gate + 1] = construct("timer", tree, "SC_DashCanApproach", { KeyName = DASH_TIMER })
     appendChild(targets, firstSlot + 1, "ChildComposite", sequence, gate)
@@ -294,20 +320,25 @@ local function detectEnemy(tree, name, order)
     return node
 end
 
-local function buildFight(tree, definition, skills, holding)
-    local groups, dash, fallback = approvedGroups(definition, skills)
+local function buildFight(tree, definition, skills, holding, reduceImpact, dashToken)
+    local groups, dash, fallback = approvedGroups(definition, skills, reduceImpact)
     if holding then dash = nil end
     if #groups == 0 and not dash then return nil end
     local fight = construct("sequence", tree, "SC_Fight")
     appendChild(fight, 1, "ChildTask", detectEnemy(tree, "SC_DetectEnemy", 0))
 
     -- Invisible level helper dummies (MaxHP <= 10) receive NotTargeted_Infinite
-    -- so the nearest-enemy detector skips them on the next round instead of getting
-    -- stuck between a nearby helper and a distant boss outside CHASE_RANGE.
+    -- so the nearest-enemy detector skips them on the next round; include a 0.25s wait
+    -- so an effect-immune helper dummy can never spin the tree in 0.0s.
     local targets = construct("selector", tree, "SC_Targets")
+    local ignoreSeq = construct("sequence", tree, "SC_IgnoreDummySeq")
     local ignore = construct("effect", tree, "SC_IgnoreDummy", { bSelfActor = false, bSubTarget = false })
     setSingleName(ignore, "EffectAlias", NOT_TARGETED)
-    appendChild(targets, 1, "ChildTask", ignore, targetGuards(tree, "SC_IgnoreDummy", AT_MOST))
+    appendChild(ignoreSeq, 1, "ChildTask", ignore)
+    appendChild(ignoreSeq, 2, "ChildTask", construct("wait", tree, "SC_IgnoreDummyWait", {
+        WaitTime = 0.25, bReturnSucceeded = true,
+    }))
+    appendChild(targets, 1, "ChildComposite", ignoreSeq, targetGuards(tree, "SC_IgnoreDummy", AT_MOST))
 
     -- Yield the final sliver on Bosses (MaxHP >= 25000, HP <= 2.5%) so companions never
     -- hit-stun or interrupt MinimumHP / Immortal / FinishReady QTE finishers (such as
@@ -329,12 +360,21 @@ local function buildFight(tree, definition, skills, holding)
     })
     local nextSlot = 3
     if dash then
-        appendDash(tree, targets, dash, nextSlot)
+        appendDash(tree, targets, dash, nextSlot, definition, reduceImpact, dashToken)
         nextSlot = nextSlot + 2
     end
     if #groups > 0 then
         local approach = definition.combat and definition.combat.approach or 200
-        appendChild(targets, nextSlot, "ChildComposite", buildMelee(tree, approach, groups, fallback, holding))
+        local meleeGuards
+        if holding then
+            local maxRange = 0
+            for _, g in ipairs(groups) do
+                if g.range > maxRange then maxRange = g.range end
+            end
+            meleeGuards = targetGuards(tree, "SC_MeleeHold", ABOVE, maxRange)
+        end
+        appendChild(targets, nextSlot, "ChildComposite",
+            buildMelee(tree, approach, groups, fallback, holding, definition, reduceImpact), meleeGuards)
     end
     appendChild(fight, 2, "ChildComposite", targets)
     return fight
@@ -357,30 +397,48 @@ local function start(controller, brain, tree)
     return true
 end
 
-local function appendTargetPolicy(tree, root, slot, untargetable)
-    local keyName = untargetable and UNTARGETABLE_ON_KEY or UNTARGETABLE_OFF_KEY
-    local effectAlias = untargetable and NOT_TARGETED or NOT_TARGETED_DISPEL
-    local sequence = construct("sequence", tree, "SC_TargetPolicy")
-    local selfEffect = construct("effect", tree, "SC_SelfTargetEffect", { bSelfActor = true, bSubTarget = false })
+local function appendSelfEffect(tree, sequence, slot, name, effectAlias)
+    local try = construct("selector", tree, name .. "Try")
+    local selfEffect = construct("effect", tree, name, { bSelfActor = true, bSubTarget = false })
     setSingleName(selfEffect, "EffectAlias", effectAlias)
-    appendChild(sequence, 1, "ChildTask", selfEffect)
-    appendChild(sequence, 2, "ChildTask", construct("blackboardSet", tree, "SC_SetTargetPolicy", {
-        KeyName = keyName, VarType = 0, IntValue = 1, bAdditive = false, bReturnSucceeded = true,
+    appendChild(try, 1, "ChildTask", selfEffect)
+    appendChild(try, 2, "ChildTask", construct("wait", tree, name .. "Done", {
+        WaitTime = 0, bReturnSucceeded = true,
+    }))
+    appendChild(sequence, slot, "ChildComposite", try)
+end
+
+local function appendTargetPolicy(tree, root, slot, untargetable, policyToken)
+    local token = policyToken or (untargetable and 1 or 2)
+    local damageAlias = untargetable and NO_DAMAGE_NO_HIT or NO_DAMAGE_NO_HIT_DISPEL
+    local targetAlias = untargetable and NOT_TARGETED or NOT_TARGETED_DISPEL
+    local sequence = construct("sequence", tree, "SC_TargetPolicy")
+    appendSelfEffect(tree, sequence, 1, "SC_SelfDamagePolicy", damageAlias)
+    appendSelfEffect(tree, sequence, 2, "SC_SelfTargetEffect", targetAlias)
+    appendChild(sequence, 3, "ChildTask", construct("blackboardSet", tree, "SC_SetTargetPolicy", {
+        KeyName = TARGET_POLICY_TOKEN_KEY, VarType = 0, IntValue = token, bAdditive = false, bReturnSucceeded = true,
     }))
     appendChild(root, slot, "ChildComposite", sequence, {
         construct("blackboardCheck", tree, "SC_CheckTargetPolicy", {
-            KeyName = keyName, ActorType = 0, CompareOP = 0, VarType = 0, IntValue = 0,
+            KeyName = TARGET_POLICY_TOKEN_KEY, ActorType = 0, CompareOP = NOT_EQUAL, VarType = 0, IntValue = token,
         }),
     })
 end
 
-local function install(actor, definition, stance, uid, skills, untargetable)
+local function nextSerial()
+    local serial = ((rawget(_G, SERIAL_KEY) or 0) % 100000000) + 1
+    rawset(_G, SERIAL_KEY, serial)
+    return serial
+end
+
+local function install(actor, definition, stance, uid, skills, untargetable, reduceImpact)
     local holding = stance == "guard"
     local combat = holding or stance == "assist" or stance == "retaliate"
     assert(combat or stance == "passive", "Invalid tree stance")
     assert(not combat or type(skills) == "table" and #skills > 0, "Combat tree needs audited skills")
     assert(type(uid) == "string" and uid ~= "" or type(uid) == "number", "Invalid companion uid")
     assert(untargetable == nil or type(untargetable) == "boolean", "Invalid untargetable flag")
+    assert(reduceImpact == nil or type(reduceImpact) == "boolean", "Invalid reduceImpact flag")
 
     local controller, brain = companionBrain(actor)
     local cache = ownedTrees[actor] or {}
@@ -388,9 +446,14 @@ local function install(actor, definition, stance, uid, skills, untargetable)
     local sensing = not combat and definition and definition.canSense == true
     local kind = holding and "guard" or combat and "combat" or sensing and "sense" or "passive"
     if not sameObject(cache.controller, controller) or cache.uid ~= uid
-        or cache.skills ~= skills or cache.untargetable ~= untargetable then
+        or cache.skills ~= skills or cache.untargetable ~= untargetable or cache.reduceImpact ~= reduceImpact then
+        local uidOrCtrlChanged = not sameObject(cache.controller, controller) or cache.uid ~= uid
+        local policyChanged = uidOrCtrlChanged or cache.untargetable ~= untargetable
         cache.passive, cache.sense, cache.combat, cache.guard, cache.current = nil, nil, nil, nil, nil
-        cache.controller, cache.uid, cache.skills, cache.untargetable = controller, uid, skills, untargetable
+        cache.controller, cache.uid, cache.skills = controller, uid, skills
+        cache.untargetable, cache.reduceImpact = untargetable, reduceImpact
+        if uidOrCtrlChanged or not cache.dashToken then cache.dashToken = nextSerial() end
+        if policyChanged or not cache.policyToken then cache.policyToken = nextSerial() end
     end
     local previous = cache[kind]
     if valid(previous) then
@@ -399,17 +462,16 @@ local function install(actor, definition, stance, uid, skills, untargetable)
         cache.current, cache.brain = kind, brain
         return restarted
     end
-    local serial = (rawget(_G, SERIAL_KEY) or 0) + 1
-    rawset(_G, SERIAL_KEY, serial)
+    local serial = nextSerial()
     local tree = construct("tree", controller, "SC_Tree_" .. tostring(uid) .. "_" .. serial)
     local root = construct("selector", tree, "SC_Root")
     local idleIndex = 1
     if untargetable ~= nil then
-        appendTargetPolicy(tree, root, idleIndex, untargetable)
+        appendTargetPolicy(tree, root, idleIndex, untargetable, cache.policyToken)
         idleIndex = idleIndex + 1
     end
     if combat then
-        local fight = buildFight(tree, definition, Roster.playableSkills(definition, skills), holding)
+        local fight = buildFight(tree, definition, Roster.playableSkills(definition, skills), holding, reduceImpact, cache.dashToken)
         assert(fight or holding, "No complete audited attack can start from this stance")
         if fight then
             appendChild(root, idleIndex, "ChildComposite", fight)
@@ -437,8 +499,8 @@ local function install(actor, definition, stance, uid, skills, untargetable)
     return true
 end
 
-function Tree.install(actor, definition, stance, uid, skills, untargetable)
-    local ok, result = pcall(install, actor, definition, stance, uid, skills, untargetable)
+function Tree.install(actor, definition, stance, uid, skills, untargetable, reduceImpact)
+    local ok, result = pcall(install, actor, definition, stance, uid, skills, untargetable, reduceImpact)
     if ok then return result end
     return nil, tostring(result)
 end

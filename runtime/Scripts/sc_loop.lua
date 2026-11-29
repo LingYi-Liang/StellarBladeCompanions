@@ -7,6 +7,7 @@
 local Loop = {}
 Loop.__index = Loop
 local REGISTRY = "__StellarCompanionsHandles"
+local REUSED_TIMERS = "__StellarCompanionsReusedTimers"
 
 local function trace(reason)
     local ok, message = pcall(tostring, reason)
@@ -14,8 +15,13 @@ local function trace(reason)
     return {message = message, traceback = debug.traceback(message, 2)}
 end
 
+local function callable(fn)
+    local kind = type(fn)
+    return kind == "function" or kind == "userdata"
+end
+
 local function unhook(registry, hook)
-    if type(UnregisterHook) ~= "function" then return false end
+    if not callable(UnregisterHook) then return false end
     local ok, reason = pcall(UnregisterHook, hook.path, hook.preId, hook.postId)
     if not ok or reason == false then
         registry.log:write("cancel-hook", "Hook removal: " .. tostring(reason))
@@ -27,7 +33,14 @@ end
 local function dispose(registry)
     if not registry then return end
     registry.active = false
-    if type(CancelDelayedAction) == "function" then
+    if registry.dispatcher then
+        registry.dispatcher.owner = nil
+    end
+    -- Never call CancelDelayedAction while executing inside a UE4SS DelayedAction callback:
+    -- UE4SS v3.0.1 iterates std::vector<DelayedAction> without re-entrancy guards (0xc0000374).
+    if registry.inCallback and registry.dispatcher then
+        rawset(_G, REUSED_TIMERS, registry.dispatcher)
+    elseif callable(CancelDelayedAction) then
         for _, handle in ipairs(registry.timers) do
             local ok, reason = pcall(CancelDelayedAction, handle)
             if not ok or reason == false then registry.log:write("cancel-timer", "Timer cancellation: " .. tostring(reason)) end
@@ -38,7 +51,7 @@ local function dispose(registry)
         local ok, reason = pcall(cleanup)
         if not ok then registry.log:write("cleanup", tostring(reason)) end
     end
-    registry.timers, registry.hooks, registry.cleanups = {}, {}, {}
+    registry.timers, registry.hooks, registry.cleanups, registry.dispatcher = {}, {}, {}, nil
 end
 
 function Loop.clear()
@@ -166,29 +179,66 @@ function Loop:start(intervalMs)
     local registry = self.registry
     if registry.active then return true end
     Loop.clear()
-    if type(LoopInGameThreadWithDelay) ~= "function" or type(CancelDelayedAction) ~= "function" then
+    if not callable(LoopInGameThreadWithDelay) or not callable(CancelDelayedAction) then
         dispose(registry)
         return nil, "game-thread timer scheduling or cancellation is unavailable"
     end
 
-    local ok, reason = schedule(registry, LoopInGameThreadWithDelay, intervalMs or 100, function()
-        if registry.active then self:runPump() end
+    local wantedInterval = intervalMs or 100
+    local reused = rawget(_G, REUSED_TIMERS)
+    if reused and reused.intervalMs == wantedInterval then
+        rawset(_G, REUSED_TIMERS, nil)
+        reused.owner = self
+        reused.registry = registry
+        registry.dispatcher = reused
+        registry.timers = reused.timers
+        self.mode = reused.mode
+        registry.active = true
+        rawset(_G, REGISTRY, registry)
+        return true
+    end
+
+    local dispatcher = {owner = self, registry = registry, intervalMs = wantedInterval, timers = {}}
+    local ok, reason = schedule(dispatcher, LoopInGameThreadWithDelay, wantedInterval, function()
+        local activeReg = dispatcher.registry
+        local activeOwner = dispatcher.owner
+        if activeReg and activeReg.active and activeOwner then
+            activeReg.inCallback = true
+            local ran, err = pcall(activeOwner.runPump, activeOwner)
+            activeReg.inCallback = false
+            if not ran then error(err) end
+        end
     end)
     if not ok then dispose(registry); return nil, reason end
 
     local function frameCallback()
-        if registry.active then self:runFrame() end
+        local activeReg = dispatcher.registry
+        local activeOwner = dispatcher.owner
+        if activeReg and activeReg.active and activeOwner then
+            activeReg.inCallback = true
+            local ran, err = pcall(activeOwner.runFrame, activeOwner)
+            activeReg.inCallback = false
+            if not ran then error(err) end
+        end
     end
-    if EngineTickAvailable ~= false and type(LoopInGameThreadAfterFrames) == "function" then
-        ok, reason = schedule(registry, LoopInGameThreadAfterFrames, 1, frameCallback)
+    if EngineTickAvailable ~= false and callable(LoopInGameThreadAfterFrames) then
+        ok, reason = schedule(dispatcher, LoopInGameThreadAfterFrames, 1, frameCallback)
         if not ok then self.log:write("frame-scheduler", "Frame timer unavailable: " .. reason) end
     else
         ok = false
     end
     self.mode = ok and "engine_tick" or "delay_16ms"
-    if not ok then ok, reason = schedule(registry, LoopInGameThreadWithDelay, 16, frameCallback) end
-    if not ok then self.mode = "stopped"; dispose(registry); return nil, reason end
+    if not ok then ok, reason = schedule(dispatcher, LoopInGameThreadWithDelay, 16, frameCallback) end
+    if not ok then
+        registry.timers = dispatcher.timers
+        self.mode = "stopped"
+        dispose(registry)
+        return nil, reason
+    end
 
+    dispatcher.mode = self.mode
+    registry.dispatcher = dispatcher
+    registry.timers = dispatcher.timers
     registry.active = true
     rawset(_G, REGISTRY, registry)
     return true

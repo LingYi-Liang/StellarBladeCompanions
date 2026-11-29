@@ -216,6 +216,26 @@ do
     analog = 0.70
     f.tick(0.8)
     f.expect(2, "summon_all")
+
+    -- Reconfiguring unrelated settings preserves cached analog trigger axis keys (LT / RT).
+    local reloaded = Config.parse([[{"notices":false,"keys":{"gamepad":{
+        "modifier":"Gamepad_LeftShoulder","summon_all":"Gamepad_LeftTrigger","raven":"Gamepad_RightTrigger"
+    }}}]])
+    assert(not reloaded.config_error)
+    f.poll:configure(reloaded)
+    analog = 0.0
+    local rightAnalog = 0.0
+    f.controller.GetInputAnalogKeyState = function(self, key)
+        if key.KeyName.name == "Gamepad_LeftTriggerAxis" then return analog end
+        if key.KeyName.name == "Gamepad_RightTriggerAxis" then return rightAnalog end
+        return 0.0
+    end
+    f.tick(0.9)
+    analog = 0.75
+    rightAnalog = 0.75
+    f.tick(1.2)
+    f.expect(3, "toggle", "raven")
+    f.expect(4, "summon_all")
 end
 
 print("sc_keys passed")

@@ -66,7 +66,8 @@ namespace StellarBladeCompanions
         Dictionary<string, object> config;
         string[] cachedLocalVersions = new string[0];
         string installedVersion, rollbackVersion, runtimePath, lastPush, diagnostic;
-        bool installed, loaderFound, gameRunning, pageReady, acrylic, nativeDrag, installBusy, configBusy, autoSyncAttempted, pollingInstall, closing;
+        bool installed, loaderFound, gameRunning, pageReady, acrylic, nativeDrag, installBusy, configBusy, dialogBusy, autoSyncAttempted, pollingInstall, closing;
+        int localVerSeq;
         Rectangle lastNormal;
         int lastNormalDpi = 96;
 
@@ -267,7 +268,10 @@ namespace StellarBladeCompanions
         async void BrowserExited(object sender, CoreWebView2BrowserProcessExitedEventArgs args)
         {
             if (sender == browserEnvironment && args.BrowserProcessExitKind == CoreWebView2BrowserProcessExitKind.Failed)
-                await RecreateBrowser();
+            {
+                try { await RecreateBrowser(); }
+                catch (Exception) { }
+            }
         }
 
         internal async Task RecreateBrowser()
@@ -373,13 +377,18 @@ namespace StellarBladeCompanions
         async void RefreshLocalVersionsAsync()
         {
             if (closing || IsDisposed) return;
-            var found = await Task.Run(() => VersionArchive.ListLocalVersions(appFolder, dataFolder));
-            if (closing || IsDisposed) return;
-            if (!cachedLocalVersions.SequenceEqual(found, StringComparer.Ordinal))
+            int seq = ++localVerSeq;
+            try
             {
-                cachedLocalVersions = found;
-                Push();
+                var found = await Task.Run(() => VersionArchive.ListLocalVersions(appFolder, dataFolder));
+                if (closing || IsDisposed || seq != localVerSeq) return;
+                if (!cachedLocalVersions.SequenceEqual(found, StringComparer.Ordinal))
+                {
+                    cachedLocalVersions = found;
+                    Push();
+                }
             }
+            catch (Exception) { }
         }
 
         async void PollInstallStateAsync()
@@ -414,6 +423,10 @@ namespace StellarBladeCompanions
                     return;
                 }
                 Push();
+            }
+            catch (Exception error)
+            {
+                diagnostic = error.Message;
             }
             finally
             {
@@ -471,6 +484,18 @@ namespace StellarBladeCompanions
                     catch (Exception error) { diagnostic = error.Message; }
                 }
                 rollbackVersion = Installer.RollbackVersion(game);
+                bool willAutoSync = !autoSyncAttempted
+                    && !String.Equals(preferences.lastSyncedAppVersion, version, StringComparison.Ordinal)
+                    && installed && loaderFound && !gameRunning
+                    && BundledUpdateAvailable() && Directory.Exists(payload);
+                if (willAutoSync)
+                {
+                    ReleaseBridge();
+                    var _ = RunInitialAutoSyncAsync(game, path);
+                    RefreshLocalVersionsAsync();
+                    Push();
+                    return;
+                }
                 ReplaceBridge(hasMod ? path : null);
             }
             if (!autoSyncAttempted && !String.Equals(preferences.lastSyncedAppVersion, version, StringComparison.Ordinal)
@@ -625,14 +650,21 @@ namespace StellarBladeCompanions
                 case "saveSettings":
                     return SaveLanguage(Field(message, "language") as string);
                 case "selectGame":
-                    if (installBusy || configBusy) return Result(false, "busy");
-                    using (var picker = new FolderBrowserDialog())
+                    if (installBusy || configBusy || dialogBusy) return Result(false, "busy");
+                    dialogBusy = true;
+                    try
                     {
-                        picker.Description = preferences.language == "en" ? "Choose the Stellar Blade folder" : "选择《剑星》游戏目录";
-                        picker.ShowNewFolderButton = false;
-                        if (game != null) picker.SelectedPath = game.Root;
-                        return picker.ShowDialog(this) == DialogResult.OK ? SetGame(picker.SelectedPath) : Result(false, "cancelled");
+                        await Task.Yield();
+                        if (closing || IsDisposed) return Result(false, "cancelled");
+                        using (var picker = new FolderBrowserDialog())
+                        {
+                            picker.Description = preferences.language == "en" ? "Choose the Stellar Blade folder" : "选择《剑星》游戏目录";
+                            picker.ShowNewFolderButton = false;
+                            if (game != null) picker.SelectedPath = game.Root;
+                            return picker.ShowDialog(this) == DialogResult.OK ? SetGame(picker.SelectedPath) : Result(false, "cancelled");
+                        }
                     }
+                    finally { dialogBusy = false; }
                 case "setGamePath":
                     return SetGame(Field(message, "path") as string);
                 case "checkUpdate":
@@ -689,12 +721,18 @@ namespace StellarBladeCompanions
                 return Result(false, "invalid_config");
             }
             var current = bridge;
+            var targetGame = game;
+            var targetPath = runtimePath;
             configBusy = true;
             try
             {
-                Installer.VerifyRuntimeTarget(game);
-                RuntimeConfig.Write(runtimePath, validated);
-                config = RuntimeConfig.Read(runtimePath);
+                config = await Task.Run(() =>
+                {
+                    Installer.VerifyRuntimeTarget(targetGame);
+                    RuntimeConfig.Write(targetPath, validated);
+                    return RuntimeConfig.Read(targetPath);
+                });
+                if (closing || IsDisposed) return Result(false, "cancelled");
                 diagnostic = null;
                 Push();
                 if (!current.State.connected) return Result(true, "saved_offline", new { saved = true });
@@ -755,7 +793,7 @@ namespace StellarBladeCompanions
             if (String.IsNullOrWhiteSpace(targetVersion)) return Result(false, "invalid_request");
             try { targetVersion = PackageStamp.NormalizeVersion(targetVersion.Trim()); }
             catch (InvalidDataException) { return Result(false, "invalid_request"); }
-            if (game != null && (game.Processes().Count != 0 || (bridge != null && bridge.State.connected)))
+            if (game != null && (game.Processes(true).Count != 0 || (bridge != null && bridge.State.connected)))
                 return Result(false, "game_running");
 
             var targetGame = game != null && game.LoaderRoot != null ? game : null;
@@ -778,7 +816,7 @@ namespace StellarBladeCompanions
                     downloadedBytes = await updates.Fetch(remoteOffer);
                 }
                 if (closing || IsDisposed) return Result(false, "cancelled");
-                if (game != null && game.Processes().Count != 0) return Result(false, "game_running");
+                if (game != null && game.Processes(true).Count != 0) return Result(false, "game_running");
 
                 if (local == null && remoteOffer != null && remoteOffer.packageKind != "app")
                 {
@@ -808,6 +846,10 @@ namespace StellarBladeCompanions
                         ? local.Root
                         : VersionArchive.UnpackFullArchive(downloadedBytes, stagingRoot, targetVersion);
 
+                    string modPayload = Path.Combine(bundleRoot, "mod", Game.ModName);
+                    if (targetGame != null && Directory.Exists(modPayload))
+                        Installer.InstallBundled(targetGame, modPayload, targetVersion, true);
+
                     if (local != null && local.IsSibling)
                     {
                         launchFolder = local.Root;
@@ -817,10 +859,6 @@ namespace StellarBladeCompanions
                         AppSwap.Apply(bundleRoot, currentRoot);
                         launchFolder = currentRoot;
                     }
-
-                    string modPayload = Path.Combine(swapInPlace ? currentRoot : bundleRoot, "mod", Game.ModName);
-                    if (targetGame != null && Directory.Exists(modPayload))
-                        Installer.InstallBundled(targetGame, modPayload, targetVersion, true);
                 });
 
                 MarkAppVersionSynced();
@@ -866,19 +904,21 @@ namespace StellarBladeCompanions
             if (installBusy || configBusy) return Result(false, "busy");
             if (game == null) return Result(false, "game_missing");
             if (game.LoaderRoot == null) return Result(false, "ue4ss_missing");
-            if (game.Processes().Count != 0 || (bridge != null && bridge.State.connected)) return Result(false, "game_running");
+            if (game.Processes(true).Count != 0 || (bridge != null && bridge.State.connected)) return Result(false, "game_running");
             if (operation == "rollback" && rollbackVersion == null) return Result(false, "rollback_unavailable");
             if (operation == "install" && !Directory.Exists(payload)) return Result(false, "package_missing");
             if (operation == "update" && !updates.Configured && !BundledUpdateAvailable()) return Result(false, "update_unconfigured");
             UpdateOffer precheckedModOffer = null;
+            bool onlineCheckFailed = false;
             if (operation == "update" && updates.Configured)
             {
                 UpdateOffer fullOffer = null;
                 try { fullOffer = await updates.Check(true); }
-                catch (System.Net.Http.HttpRequestException) { if (!BundledUpdateAvailable()) return Result(false, "update_failed"); }
-                catch (TaskCanceledException) { if (!BundledUpdateAvailable()) return Result(false, "update_failed"); }
+                catch (System.Net.Http.HttpRequestException) { onlineCheckFailed = true; if (!BundledUpdateAvailable()) return Result(false, "update_failed"); }
+                catch (TaskCanceledException) { onlineCheckFailed = true; if (!BundledUpdateAvailable()) return Result(false, "update_failed"); }
                 catch (Exception error)
                 {
+                    onlineCheckFailed = true;
                     if (!BundledUpdateAvailable()) { diagnostic = error.Message; Push(); return Result(false, "update_failed"); }
                 }
                 if (fullOffer != null && fullOffer.packageKind == "app" &&
@@ -901,7 +941,7 @@ namespace StellarBladeCompanions
                     if (updates.Configured)
                     {
                         UpdateOffer offer = precheckedModOffer;
-                        if (offer == null)
+                        if (offer == null && !onlineCheckFailed)
                         {
                             try { offer = await updates.Check(false); }
                             catch (System.Net.Http.HttpRequestException) { if (!BundledUpdateAvailable()) throw; }
@@ -1006,7 +1046,7 @@ namespace StellarBladeCompanions
             if (args != null && args.Length >= 2 && args[0] == "--wait-for" && Int32.TryParse(args[1], out oldPid))
             {
                 try { using (var old = Process.GetProcessById(oldPid)) old.WaitForExit(30000); }
-                catch (ArgumentException) { }
+                catch (Exception) { }
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);

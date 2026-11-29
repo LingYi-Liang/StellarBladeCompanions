@@ -225,9 +225,9 @@ end
 local function checkMove(child, approach)
     local move = checkTask(child, "SbMoveToTarget")
     assert(move.MoveState == 2 and move.DistanceOfApproach == approach and move.bSubTarget == false)
-    assert(move.bCheckBrokenPath == true and move.bBackgroundTask == false)
+    assert(move.bCheckBrokenPath == false and move.bBackgroundTask == false)
     checkTarget(child, 4)
-    checkDistance(child, 2600, 3)
+    checkDistance(child, 4800, 3)
 end
 
 local function checkHit(child, skill, range, postStep)
@@ -241,9 +241,9 @@ end
 
 local function checkDash(initChild, dashChild, skill, min, cooldown)
     checkTarget(initChild, 4)
-    checkDistance(initChild, 2600, 3)
-    local sentinel = assert(decorator(initChild, "SbBlackboard", 0))
-    assert(sentinel.ActorType == 0 and sentinel.VarType == 0 and sentinel.IntValue == 0)
+    checkDistance(initChild, 4800, 3)
+    local sentinel = assert(decorator(initChild, "SbBlackboard", 1))
+    assert(sentinel.ActorType == 0 and sentinel.VarType == 0 and sentinel.IntValue >= 1)
     assert(sentinel.KeyName:ToString() == "SC_DashInitialized")
     local init = checkComposite(initChild, "Sequence", 2)
     local reset = checkTask(init[1], "SbUseableTimeReset")
@@ -251,17 +251,17 @@ local function checkDash(initChild, dashChild, skill, min, cooldown)
     assert(reset.KeyName:ToString() == "SC_Timer_Dash")
     assert(math.abs(reset.SetInitialTimeValue - 0.5) < 0.00001 and reset.SetCycleTimeValue == cooldown)
     assert(mark.KeyName:ToString() == sentinel.KeyName:ToString())
-    assert(mark.VarType == 0 and mark.IntValue == 1 and mark.bReturnSucceeded == true)
+    assert(mark.VarType == 0 and mark.IntValue == sentinel.IntValue and mark.bReturnSucceeded == true)
 
     checkTarget(dashChild, 4)
-    checkDistance(dashChild, 2600, 3)
+    checkDistance(dashChild, 4800, 3)
     checkDistance(dashChild, min, 5)
     local ready = assert(decorator(dashChild, "SbUseableTime"), "a cooling dash must not start an approach")
     assert(ready.KeyName:ToString() == reset.KeyName:ToString())
     local dash = checkComposite(dashChild, "Sequence", 3)
-    checkMove(dash[1], math.max(min + 50, 900 - 50))
+    checkMove(dash[1], math.min(1000 - 180, min + 80))
     checkDistance(dash[1], min, 5)
-    checkHit(dash[2], skill, 900, false)
+    checkHit(dash[2], skill, 1000, false)
     checkDistance(dash[2], min, 5)
     assert(not decorator(dash[2], "SbUseableTime"), "evaluate the dash timer only once per attempt")
     checkWait(dash[3], 0.08, 0.2)
@@ -302,9 +302,12 @@ local function checkFight(child, targetCount)
     assert(nearest.NoneEffectAliasArray[1]:ToString() == "NotTargeted_Infinite")
     local targets = checkComposite(fight[2], "Selector", targetCount)
     checkTarget(targets[1], 3)
-    local ignore = checkTask(targets[1], "SbUseEffect")
+    local ignoreSeq = checkComposite(targets[1], "Sequence", 2)
+    local ignore = checkTask(ignoreSeq[1], "SbUseEffect")
     assert(ignore.bSelfActor == false and ignore.bSubTarget == false)
     assert(ignore.EffectAlias:GetArrayNum() == 1 and ignore.EffectAlias[1]:ToString() == "NotTargeted_Infinite")
+    local ignoreWait = checkTask(ignoreSeq[2], "SbWait")
+    assert(math.abs(ignoreWait.WaitTime - 0.25) < 0.00001 and ignoreWait.bReturnSucceeded == true)
 
     local yieldWait = checkTask(targets[2], "SbWait")
     assert(yieldWait.label == "SC_YieldFinisher" and math.abs(yieldWait.WaitTime - 0.25) < 0.00001
@@ -322,7 +325,7 @@ end
 
 local function checkLegacyFight(child)
     local target = checkFight(child, 3)
-    checkMelee(target[3], 200, 480, {
+    checkMelee(target[3], 200, 580, {
         {"N_TachyNPC_LightAttack01"}, {"N_TachyNPC_LightAttack02"}, {"N_TachyNPC_SlashChain"},
     }, {33, 50}, true)
 end
@@ -358,17 +361,17 @@ do
 end
 
 for _, form in ipairs({
-    {id = "tachy", approach = 180, range = 480, dash = "N_TachyNPC_SlashChain", cooldown = 5, chances = {55},
+    {id = "tachy", approach = 180, range = 580, dash = "N_TachyNPC_SlashChain", cooldown = 5, chances = {55},
         groups = {
             {"N_TachyNPC_LightAttack01", "N_TachyNPC_LightAttack02", "N_TachyNPC_LightAttack03", "N_TachyNPC_LightAttack04"},
             {"N_TachyNPC_StrongAttack01", "N_TachyNPC_StrongAttack02", "N_TachyNPC_StrongAttack03"},
         }},
-    {id = "raven", approach = 200, range = 520, dash = "M_Raven_ChaseCombo", cooldown = 5, chances = {20, 25, 33, 38, 60},
+    {id = "raven", approach = 200, range = 640, dash = "M_Raven_ChaseCombo", cooldown = 5, chances = {20, 25, 33, 38, 60},
         groups = {
             {"M_Raven_SlashCombo"}, {"M_Raven_SlashChainCombo"}, {"M_Raven_BurstSpinCombo"},
             {"M_Raven_BurstAreaSlash"}, {"M_Raven_MoveCombo"}, {"M_Raven_SlashChain"},
         }},
-    {id = "scarlet", approach = 200, range = 520, dash = "M_Scarlet_SwingApproach", cooldown = 4,
+    {id = "scarlet", approach = 200, range = 640, dash = "M_Scarlet_SwingApproach", cooldown = 4,
         chances = {15, 18, 17, 21, 22, 28, 31, 33, 50},
         groups = {
             {"M_Scarlet_SwingCombo"}, {"M_Scarlet_SwingTriple"}, {"M_Scarlet_AreaCombo"}, {"M_Scarlet_BlinkCombo"},
@@ -407,23 +410,23 @@ do
     assert(not f.install("assist", {light .. "02", light .. "04"}), "unopened combos cannot attack")
     assert(f.install("assist", {light .. "01", light .. "03", light .. "04"}))
     local target = checkFight(f.latestTree.RootNode.Children[1], 3)
-    checkMelee(target[3], 180, 480, {{light .. "01"}}, {})
+    checkMelee(target[3], 180, 580, {{light .. "01"}}, {})
 
     f.definition = assert(Roster.select("raven"))
     -- No melee group survives. Keep the audited dash timed and the old slash as a single attack.
     assert(f.install("assist", {"M_Raven_Slash", "M_Raven_ChaseCombo"}))
     target = checkFight(f.latestTree.RootNode.Children[1], 5)
-    checkDash(target[3], target[4], "M_Raven_ChaseCombo", 520, 5)
-    checkMelee(target[5], 200, 480, {{"M_Raven_Slash"}}, {}, true)
+    checkDash(target[3], target[4], "M_Raven_ChaseCombo", 640, 5)
+    checkMelee(target[5], 200, 580, {{"M_Raven_Slash"}}, {}, true)
 
     assert(f.install("assist", {"M_Raven_ChaseCombo"}))
     target = checkFight(f.latestTree.RootNode.Children[1], 4)
-    checkDash(target[3], target[4], "M_Raven_ChaseCombo", 520, 5)
+    checkDash(target[3], target[4], "M_Raven_ChaseCombo", 640, 5)
 
     f.definition = assert(Roster.select("scarlet"))
     assert(f.install("assist", {"M_Scarlet_Swing"}))
     target = checkFight(f.latestTree.RootNode.Children[1], 3)
-    checkMelee(target[3], 200, 480, {{"M_Scarlet_Swing"}}, {}, true)
+    checkMelee(target[3], 200, 580, {{"M_Scarlet_Swing"}}, {}, true)
 end
 
 do
@@ -518,31 +521,67 @@ do
     f.definition = Roster.select("scarlet")
     assert(f.install("guard", {"M_Scarlet_SwingCombo", "M_Scarlet_SwingApproach"}))
     local targets = checkFight(f.latestTree.RootNode.Children[1], 3)
+    checkTarget(targets[3], 4)
+    checkDistance(targets[3], 640, 3)
     local melee = checkComposite(targets[3], "Sequence", 2)
     local options = checkComposite(melee[1], "Selector", 1)
     local combo = checkComposite(options[1], "Sequence", 1)
-    checkHit(combo[1], "M_Scarlet_SwingCombo", 520, false)
+    checkHit(combo[1], "M_Scarlet_SwingCombo", 640, false)
     for _, node in ipairs(f.nodes) do
         assert(not node.class.path:find("SbMoveToTarget", 1, true))
         assert(not node.class.path:find("SbUseableTimeReset", 1, true))
     end
 
-    -- Untargetable policy (drone mode) prepends one-shot NotTargeted_Infinite self-effect;
-    -- switching back to targetable (npc mode) prepends one-shot NotTargeted_Dispel.
+    -- Untargetable policy (drone mode) prepends non-failing NoDamageNoHitImmuneAbnormal_Infinite + NotTargeted_Infinite;
+    -- switching back to targetable (npc mode) and back to drone increments SC_TargetPolicyToken via CompareOP = 1 (NotEqual)
+    -- so recycled pooled actors/Blackboards always re-apply their effect policy.
     assert(f.tree.install(f.actor, f.definition, "passive", "scarlet-01", {}, true))
     local droneRoot = f.latestTree.RootNode.Children
     assert(droneRoot:GetArrayNum() == 2)
-    local policySeq = checkComposite(droneRoot[1], "Sequence", 2)
-    local selfEff = checkTask(policySeq[1], "SbUseEffect")
+    local policySeq = checkComposite(droneRoot[1], "Sequence", 3)
+    local immuneSel = checkComposite(policySeq[1], "Selector", 2)
+    local immuneEff = checkTask(immuneSel[1], "SbUseEffect")
+    assert(immuneEff.bSelfActor == true and immuneEff.bSubTarget == false
+        and immuneEff.EffectAlias[1]:ToString() == "NoDamageNoHitImmuneAbnormal_Infinite")
+    checkTask(immuneSel[2], "SbWait")
+    local selfSel = checkComposite(policySeq[2], "Selector", 2)
+    local selfEff = checkTask(selfSel[1], "SbUseEffect")
     assert(selfEff.bSelfActor == true and selfEff.bSubTarget == false
         and selfEff.EffectAlias[1]:ToString() == "NotTargeted_Infinite")
-    assert(decorator(droneRoot[1], "SbBlackboard", 0).KeyName:ToString() == "SC_UntargetableOn")
+    checkTask(selfSel[2], "SbWait")
+    local droneDec = assert(decorator(droneRoot[1], "SbBlackboard", 1))
+    assert(droneDec.KeyName:ToString() == "SC_TargetPolicyToken" and droneDec.IntValue >= 1)
+    assert(checkTask(policySeq[3], "SbBlackboard").IntValue == droneDec.IntValue)
 
     assert(f.tree.install(f.actor, f.definition, "passive", "scarlet-01", {}, false))
     local npcRoot = f.latestTree.RootNode.Children
     assert(npcRoot:GetArrayNum() == 2)
-    local dispelSeq = checkComposite(npcRoot[1], "Sequence", 2)
-    local dispelEff = checkTask(dispelSeq[1], "SbUseEffect")
+    local dispelSeq = checkComposite(npcRoot[1], "Sequence", 3)
+    local dispelImmuneSel = checkComposite(dispelSeq[1], "Selector", 2)
+    local dispelImmuneEff = checkTask(dispelImmuneSel[1], "SbUseEffect")
+    assert(dispelImmuneEff.bSelfActor == true
+        and dispelImmuneEff.EffectAlias[1]:ToString() == "NoDamageNoHitImmuneAbnormal_Dispel")
+    local dispelSel = checkComposite(dispelSeq[2], "Selector", 2)
+    local dispelEff = checkTask(dispelSel[1], "SbUseEffect")
     assert(dispelEff.bSelfActor == true and dispelEff.EffectAlias[1]:ToString() == "NotTargeted_Dispel")
-    assert(decorator(npcRoot[1], "SbBlackboard", 0).KeyName:ToString() == "SC_UntargetableOff")
+    local npcDec = assert(decorator(npcRoot[1], "SbBlackboard", 1))
+    assert(npcDec.KeyName:ToString() == "SC_TargetPolicyToken" and npcDec.IntValue > droneDec.IntValue)
+
+    assert(f.tree.install(f.actor, f.definition, "passive", "scarlet-01", {}, true))
+    local droneAgainDec = assert(decorator(f.latestTree.RootNode.Children[1], "SbBlackboard", 1))
+    assert(droneAgainDec.IntValue > npcDec.IntValue, "pooled Blackboard must receive a fresh policy token on re-toggle")
+
+    -- reduceImpact = true scales recovery waits so Bosses can counter-attack and halves single-skill heavy slam weights.
+    local fImpact = fixture()
+    fImpact.definition = assert(Roster.select("scarlet"))
+    local scSkills = {"M_Scarlet_SwingApproach", "M_Scarlet_SwingCombo", "M_Scarlet_KickStamp"}
+    assert(fImpact.tree.install(fImpact.actor, fImpact.definition, "assist", "scarlet-02", scSkills, false, true))
+    local impactTargets = checkFight(fImpact.latestTree.RootNode.Children[2], 5)
+    local dashSeq = checkComposite(impactTargets[4], "Sequence", 3)
+    checkWait(dashSeq[3], 0.85, 1.55)
+    local meleeSeq = checkComposite(impactTargets[5], "Sequence", 3)
+    checkWait(meleeSeq[3], 0.85, 1.55)
+    local meleeOpts = checkComposite(meleeSeq[2], "Selector", 2)
+    -- Multi-hit SwingCombo (weight 20) vs halved single-skill KickStamp (weight 8 -> floor(8/2)=4): 20 / 24 = 83%.
+    assert(decorator(meleeOpts[1], "SbRandom").CheckValue == 83)
 end

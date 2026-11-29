@@ -13,8 +13,13 @@ local ENGINE_INTERVAL = 10
 local STATE_INTERVAL = 0.25
 local MAP_HOOK_KEY = "__StellarCompanionsMapHook"
 
+local function callable(fn)
+    local kind = type(fn)
+    return kind == "function" or kind == "userdata"
+end
+
 local function safe(fn, ...)
-    if type(fn) ~= "function" then return nil end
+    if not callable(fn) then return nil end
     local ok, value = pcall(fn, ...)
     if ok then return value end
 end
@@ -91,7 +96,7 @@ end
 
 function World:watchMaps(loop)
     if self.mapHookAttached then return true end
-    if type(RegisterLoadMapPostHook) ~= "function" then return false end
+    if not callable(RegisterLoadMapPostHook) then return false end
 
     local dispatcher = rawget(_G, MAP_HOOK_KEY)
     if not dispatcher then
