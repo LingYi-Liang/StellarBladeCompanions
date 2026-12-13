@@ -18,11 +18,7 @@ namespace StellarBladeCompanions
             { "scarlet", new[] { "boss" } },
         };
         static readonly string[] KeyboardHoldAlternatives = { "F11", "F12", "F5", "F4", "F3" };
-        static readonly string[] GamepadHoldAlternatives =
-        {
-            "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Bottom",
-            "Gamepad_RightShoulder", "Gamepad_LeftThumbstick", "Gamepad_RightThumbstick",
-        };
+        static readonly string[] GamepadHoldAlternatives = new string[0];
 
         internal static bool IsCompanion(string id) { return id != null && Forms.ContainsKey(id); }
 
@@ -63,7 +59,7 @@ namespace StellarBladeCompanions
                                 { "modifier", "Gamepad_LeftShoulder" },
                                 { "raven", "Gamepad_DPad_Left" }, { "tachy", "Gamepad_DPad_Up" },
                                 { "scarlet", "Gamepad_DPad_Right" }, { "recall_all", "Gamepad_DPad_Down" },
-                                { "hold_all", "Gamepad_FaceButton_Top" },
+                                { "hold_all", "None" },
                                 { "summon_all", "None" }, { "dismiss_all", "None" }, { "cycle_stance", "None" },
                                 { "toggle_pass_through", "None" }, { "summon_last_codex", "None" }, { "clear_codex", "None" },
                             }
@@ -215,7 +211,8 @@ namespace StellarBladeCompanions
                 if (binding.Key != "hold_all" && !String.Equals(current, "None", StringComparison.OrdinalIgnoreCase))
                     used.Add(current);
             }
-            if (!used.Contains((string)bindings["hold_all"])) return;
+            var defaultHold = (string)bindings["hold_all"];
+            if (String.Equals(defaultHold, "None", StringComparison.OrdinalIgnoreCase) || !used.Contains(defaultHold)) return;
             foreach (var alternative in alternatives)
             {
                 if (used.Contains(alternative)) continue;

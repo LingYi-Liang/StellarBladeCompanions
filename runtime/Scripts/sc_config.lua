@@ -12,8 +12,7 @@ local FOLLOW = {near = true, mid = true, far = true}
 local TRIBE_MODES = {npc = true, drone = true}
 local HOLD_FALLBACKS = {
     keyboard = {"F11", "F12", "F5", "F4", "F3"},
-    gamepad = {"Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left", "Gamepad_FaceButton_Bottom",
-        "Gamepad_RightShoulder", "Gamepad_LeftThumbstick", "Gamepad_RightThumbstick"},
+    gamepad = {},
 }
 local KEY_GROUPS = {"keyboard", "gamepad"}
 
@@ -73,7 +72,7 @@ function Config.defaults()
                 tachy = "Gamepad_DPad_Up",
                 scarlet = "Gamepad_DPad_Right",
                 recall_all = "Gamepad_DPad_Down",
-                hold_all = "Gamepad_FaceButton_Top",
+                hold_all = "None",
                 summon_all = "None",
                 dismiss_all = "None",
                 cycle_stance = "None",
@@ -132,15 +131,22 @@ local function fillLegacyHoldBindings(keys, overrides)
     for _, group in ipairs(KEY_GROUPS) do
         if missing[group] then
             local bindings = keys[group]
-            if used[bindings.hold_all:lower()] then
-                for _, name in ipairs(HOLD_FALLBACKS[group]) do
-                    if not used[name:lower()] then
-                        bindings.hold_all = name
-                        break
+            local defaultKey = bindings.hold_all:lower()
+            if defaultKey ~= "none" then
+                if used[defaultKey] then
+                    local assigned = "None"
+                    for _, name in ipairs(HOLD_FALLBACKS[group]) do
+                        if not used[name:lower()] then
+                            assigned = name
+                            break
+                        end
                     end
+                    bindings.hold_all = assigned
+                end
+                if bindings.hold_all:lower() ~= "none" then
+                    used[bindings.hold_all:lower()] = true
                 end
             end
-            used[bindings.hold_all:lower()] = true
         end
     end
 end

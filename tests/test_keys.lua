@@ -101,7 +101,8 @@ do
     f.expect(2, "toggle", "tachy")
     f.expect(3, "toggle", "scarlet")
     f.expect(4, "recall_all")
-    f.expect(5, "hold")
+    assert(#f.emitted == 4 and f.reads.Gamepad_FaceButton_Top == nil,
+        "default controller hold_all stays unbound so LB+Y never conflicts with Beta Skills")
 end
 
 do

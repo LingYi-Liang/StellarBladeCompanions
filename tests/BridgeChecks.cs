@@ -120,7 +120,7 @@ namespace StellarBladeCompanions
             Require(Equals(defaults["restore_squad"], false) && Equals(defaults["pass_through"], true),
                 "Squad preference defaults.");
             Require(Equals(defaults["notices"], true) && Equals(At(defaults, "keys", "keyboard")["hold_all"], "F10")
-                && Equals(At(defaults, "keys", "gamepad")["hold_all"], "Gamepad_FaceButton_Top"), "Notice and hold defaults.");
+                && Equals(At(defaults, "keys", "gamepad")["hold_all"], "None"), "Notice and hold defaults.");
             Require(Equals(defaults["tribe_mode"], "npc"), "Attackable companions should be the default.");
             var survivalDefaults = At(defaults, "companions", "raven", "survival");
             Require(Equals(survivalDefaults["revive"], true) && Equals(survivalDefaults["revive_delay"], 20),
@@ -142,7 +142,7 @@ namespace StellarBladeCompanions
             Require(Equals(draft["tribe_mode"], "npc"), "The old attackable mode should migrate to npc on read.");
             Require(Equals(draft["notices"], true), "Old settings did not inherit notice defaults.");
             Require(Equals(At(draft, "keys", "keyboard")["hold_all"], "F11")
-                && Equals(At(draft, "keys", "gamepad")["hold_all"], "Gamepad_FaceButton_Right")
+                && Equals(At(draft, "keys", "gamepad")["hold_all"], "None")
                 && Equals(At(draft, "keys", "keyboard")["raven"], "f10")
                 && Equals(At(draft, "keys", "gamepad")["raven"], "gamepad_facebutton_top"), "Legacy key collision migration.");
             Require(Equals(At(tachy, "survival")["regen_rate"], 10), "Legacy regeneration must be capped without losing other settings.");

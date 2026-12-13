@@ -1,5 +1,23 @@
 # 更新记录 / Changelog
 
+## 2.3.7（2026-12-13）
+
+### 中文
+
+- **消除手柄 `LB + Y` 贝塔技能按键冲突**：手柄「全体待命」默认改为**未设置 (`None`)**（键盘仍保留 `F10`，手柄 `LB + 十字键` 四项快捷操作不变），升级或仅配置部分手柄键位时也不会再自动占用 `LB + Y/B/X/A` 等原版贝塔技能组合键；需要手柄待命快捷键的玩家可在「热键」页自由绑定（如 `LB + RT` / `LB + R3`）。
+- **纯手动离线包 (`Manual.zip`) 开箱即用记事本改键**：纯文本手动安装包现已预置完整可读的 `Runtime/config.json` 与双语改键说明 `HOW_TO_CHANGE_KEYS.txt`（全程零可执行文件、零联网），纯脚本玩家无需翻改 `Scripts` 代码即可直接用记事本改键或解绑，且升级时保留个人设置。
+- **桌面助手新增直观连接与 `SB-UE4SS 1.3` 排查提示**：当未安装模组、缺少前置组件或游戏已运行却尚未连上时，「小队」「图鉴」「设置」页会直接给出简明排查指引，提醒确认游戏目录已安装剑星专用 **SB-UE4SS 1.3**（旧版无法加载）并已在「设置」页点击「安装」。
+- **永久固定下载直链与新手防呆指引**：构建产物新增固定命名的 `StellarCompanions-Win64.zip` 与 `StellarCompanions-Manual.zip` 最新包别名，修复文档直链随版本升级失效的问题，并在首页顶部新增醒目双语防呆说明（避免误下 GitHub 源码包）。
+
+### English
+
+- **Eliminated Controller `LB + Y` Beta Skill Conflict**: Controller **Hold all** now defaults to **Unbound (`None`)** (keyboard keeps `F10`, and controller `LB + D-Pad` shortcuts remain unchanged), and partial controller configs no longer auto-assign `LB + Y/B/X/A` Beta Skill chords. You can bind any preferred combo (such as `LB + RT` or `LB + R3`) on the **Hotkeys** tab.
+- **Out-of-the-Box Notepad Hotkey Config for `Manual.zip`**: The pure-Lua offline manual archive (100% plain text, zero `.exe`/`.dll` binaries) now includes a ready-to-edit `Runtime/config.json` and bilingual `HOW_TO_CHANGE_KEYS.txt` so pure-Lua users can remap or disable keys in Notepad without editing `Scripts/` files.
+- **Plain-Language Connection & `SB-UE4SS 1.3` Guidance**: The **Squad**, **Codex**, and **Settings** tabs now explain clearly why commands are offline—reminding players to use **SB-UE4SS 1.3** for *Stellar Blade* (older UE4SS builds stay offline) and click **Install** on the **Settings** tab.
+- **Permanent Release Download Links & Beginner Guide**: Release builds now publish versionless `StellarCompanions-Win64.zip` and `StellarCompanions-Manual.zip` aliases alongside versioned packages so `releases/latest/download/...` links never break, paired with a top-of-page warning against GitHub's `Code -> Download ZIP` source button.
+
+---
+
 ## 2.3.6（2026-11-29）
 
 ### 中文

@@ -444,6 +444,11 @@
   gap: 8px;
 }
 
+.codex-hint {
+  margin: 12px 0 0;
+  flex: none;
+}
+
 #codex-search,
 .codex-variants {
   min-width: 0;

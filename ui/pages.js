@@ -53,7 +53,7 @@
     game_missing: ["请选择《剑星》的安装目录。", "Select the Stellar Blade installation folder."],
     invalid_game_path: ["此目录中找不到《剑星》。", "Stellar Blade was not found in this folder."],
     game_running: ["请先退出游戏再管理 MOD。", "Exit the game before managing the mod."],
-    ue4ss_missing: ["请先安装 UE4SS。", "Install UE4SS first."],
+    ue4ss_missing: ["请先安装剑星专用 SB-UE4SS 1.3。", "Install SB-UE4SS 1.3 first."],
     package_missing: ["找不到随助手提供的安装文件。", "The bundled mod files are missing."],
     rollback_unavailable: ["当前没有可回退的版本。", "There is no previous version to restore."],
     up_to_date: ["已经是最新版本。", "Already up to date."],
@@ -403,10 +403,18 @@
       ? t("已安装", "Installed") + (state.installedVersion ? " · " + html(state.installedVersion) : "")
       : t("未安装", "Not installed");
     const installHint = !state.gameFound ? t("请选择《剑星》的安装目录。", "Select the Stellar Blade installation folder.")
-      : !state.ue4ss ? t("安装同伴 MOD 前需要 UE4SS。", "UE4SS is needed to install the companion mod.")
+      : !state.ue4ss ? t("安装同伴 MOD 前需先在游戏目录安装剑星专用 SB-UE4SS 1.3。", "SB-UE4SS 1.3 must be installed in the game folder before installing the mod.")
       : state.gameRunning ? t("退出游戏后即可安装、升级或回退版本。", "Exit the game to install, update, or roll back versions.")
       : !(state.updateConfigured || state.bundledUpdateAvailable)
         ? t("此版本未配置更新来源。", "No update source is configured for this build.") : "";
+    const ue4ssNote = !state.ue4ss
+      ? t("请先将剑星专用 SB-UE4SS 1.3 放入游戏目录，再在下方点击「安装」。",
+          "Install SB-UE4SS 1.3 for Stellar Blade into the game folder first, then click Install below.")
+      : (state.gameRunning && !snapshot.connected)
+        ? t("游戏运行中但未连接：请确认已读档进入可操作画面、已在下方点击「安装」，且使用的是 SB-UE4SS 1.3（旧版无法生效）。",
+            "Game is running without a link: load into gameplay, make sure Install was clicked below, and confirm you are using SB-UE4SS 1.3 (older builds do not work).")
+        : t("需使用剑星专用 SB-UE4SS 1.3（旧版会导致进游戏后显示未连接、按键无反应）。",
+            "Requires SB-UE4SS 1.3 for Stellar Blade (older builds stay offline in game).");
     const tribe = config.tribe_mode;
     const language = state.language === "en" ? "en" : "zh";
     const notices = t("游戏内提示", "In-game notices");
@@ -460,7 +468,7 @@
             <button type="submit" class="ghost" ${managing ? "disabled" : ""}>${t("保存目录", "Save folder")}</button>
             <button type="button" class="ghost" data-operation="selectGame" ${managing ? "disabled" : ""}>${t("浏览…", "Browse…")}</button>
           </form>
-          <div class="row"><span>UE4SS</span>
+          <div class="row"><div><span>SB-UE4SS 1.3</span><small data-ue4ss-note>${html(ue4ssNote)}</small></div>
             <span class="val">${state.ue4ss ? t("已检测到", "Detected") : t("未检测到", "Missing")}</span></div>`, true)}
         ${card(t("模组更新与公告", "Mod updates & bulletin"), "UPDATE", `
           <div class="row"><span>${t("安装状态", "Installation")}</span><span class="val">${status}</span></div>

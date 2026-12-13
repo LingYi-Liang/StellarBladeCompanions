@@ -22,6 +22,8 @@ static class DesktopChecks
         string digest = new string('a', 64);
         string appDigest = new string('b', 64);
         string latest = "{\"tag_name\":\"v2.2.1\",\"assets\":[" +
+            "{\"name\":\"StellarCompanions-Win64.zip\",\"browser_download_url\":\"https://github.com/example/StellarCompanions-Win64.zip\",\"digest\":\"sha256:" + appDigest + "\",\"size\":1800000}," +
+            "{\"name\":\"StellarCompanions-Manual.zip\",\"browser_download_url\":\"https://github.com/example/StellarCompanions-Manual.zip\",\"digest\":\"sha256:" + digest + "\",\"size\":92000}," +
             "{\"name\":\"StellarCompanions-2.2.1-win64.zip\",\"browser_download_url\":\"https://github.com/example/win64.zip\",\"digest\":\"sha256:" + appDigest + "\",\"size\":1800000}," +
             "{\"name\":\"StellarCompanions-2.2.1-mod.zip\",\"browser_download_url\":\"https://github.com/example/mod.zip\",\"digest\":\"sha256:" + digest + "\",\"size\":90000}]}";
         var offer = UpdateClient.ParseOffer(latest, true);

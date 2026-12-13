@@ -1,6 +1,48 @@
 {
   "versions": [
     {
+      "version": "2.3.7",
+      "date": "2026-12-13T12:55:00+08:00",
+      "packageKind": "app",
+      "size": 1885617,
+      "sha256": "e2c619100b5e201c73e610b292f135b3ca683575928195c97bfd90aea2fef71f",
+      "url": "https://github.com/LingYi-Liang/StellarBladeCompanions/releases/download/v2.3.7/StellarCompanions-2.3.7-win64.zip",
+      "downloads": [
+        {
+          "name": "cn1",
+          "url": "https://ghfast.top/https://github.com/LingYi-Liang/StellarBladeCompanions/releases/download/v2.3.7/StellarCompanions-2.3.7-win64.zip"
+        },
+        {
+          "name": "cn2",
+          "url": "https://gh-proxy.com/https://github.com/LingYi-Liang/StellarBladeCompanions/releases/download/v2.3.7/StellarCompanions-2.3.7-win64.zip"
+        },
+        {
+          "name": "github",
+          "url": "https://github.com/LingYi-Liang/StellarBladeCompanions/releases/download/v2.3.7/StellarCompanions-2.3.7-win64.zip"
+        }
+      ],
+      "notes": {
+        "zh": [
+          "手柄 LB+Y 贝塔技能冲突修复、纯手动包开箱记事本改键、连接排查提示与永久下载直链",
+          "新增内容",
+          "纯手动安装包（Manual.zip）内置完整可读的 Runtime/config.json 与中英双语改键说明 HOW_TO_CHANGE_KEYS.txt（全程纯文本零可执行文件），不用打开桌面助手也能用记事本直接改键或解绑。",
+          "「小队」「图鉴」「设置」页新增简明连接排查提示：游戏运行中尚未连上或召唤灰置时，直观提示确认安装剑星专用 SB-UE4SS 1.3 并在「设置」页点击「安装」。",
+          "发布构建新增固定命名的 StellarCompanions-Win64.zip 与 StellarCompanions-Manual.zip 最新直链包，并补充首页防误下源码提示。",
+          "体验调整",
+          "手柄「全体待命」默认改为未设置（键盘仍为 F10，手柄 LB + 十字键保持不变），彻底消除与《剑星》原版 LB + Y 贝塔技能的按键冲突；升级或局部配置时也不会再自动占用 LB + Y/B/X/A 技能键。"
+        ],
+        "en": [
+          "Controller LB+Y Beta Skill conflict fix, Notepad-ready Manual.zip config, connection troubleshooting hints, and permanent download links",
+          "What's new",
+          "Pure-Lua Manual.zip archives now ship with a pre-formatted Runtime/config.json and bilingual HOW_TO_CHANGE_KEYS.txt (100% plain text, zero binaries) for easy Notepad hotkey editing.",
+          "Added clear connection guidance across Squad, Codex, and Settings reminding players to install SB-UE4SS 1.3 (older builds stay offline) and click Install in Settings when commands are unavailable.",
+          "Added stable versionless StellarCompanions-Win64.zip and StellarCompanions-Manual.zip release assets with permanent download links and a beginner source-ZIP warning.",
+          "Adjustments",
+          "Controller Hold all is now Unbound by default (keyboard keeps F10; controller LB + D-Pad shortcuts remain unchanged), eliminating the native LB + Y Beta Skill conflict without auto-assigning LB + face-button combos."
+        ]
+      }
+    },
+    {
       "version": "2.3.6",
       "date": "2026-11-29T12:42:00+08:00",
       "packageKind": "app",

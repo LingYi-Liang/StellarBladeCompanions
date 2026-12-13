@@ -161,12 +161,28 @@
       const keyList = boundKeys.length ? boundKeys.map(kbd).join(" ") : kbd("None");
       const mod = kbd(config.keys.gamepad.modifier);
       const controls = units.every(unit => String(config.keys.gamepad[unit.id] || "").startsWith("Gamepad_DPad_")) ? "十字键" : "对应键";
-      const syncTip = snapshot.connected ? "这里的设置会立刻同步到游戏。" : "设置会在下次进游戏时生效。";
-      $("#squad-hint").innerHTML = t(
-        `游戏里直接按 ${keyList} 召唤或解散，手柄按住 ${mod} 再按${controls}。${syncTip}`,
-        `Press ${keyList} in game to summon or dismiss. On a controller, hold ${mod} and press the assigned button. ${
-          snapshot.connected ? "Settings sync to the game." : "Settings apply the next time you enter the game."}`,
-      );
+      const hostSettings = snapshot.settings;
+      let squadHintZh, squadHintEn;
+      if (snapshot.connected) {
+        squadHintZh = `游戏里直接按 ${keyList} 召唤或解散，手柄按住 ${mod} 再按${controls}。这里的设置会立刻同步到游戏。`;
+        squadHintEn = `Press ${keyList} in game to summon or dismiss. On a controller, hold ${mod} and press the assigned button. Settings sync to the game.`;
+      } else if (hostSettings?.gameFound === false) {
+        squadHintZh = "请先在「设置」页选择《剑星》安装目录，确认已装好 SB-UE4SS 1.3 后点击「安装」。";
+        squadHintEn = "Open Settings, choose your Stellar Blade folder, confirm SB-UE4SS 1.3 is installed, and click Install.";
+      } else if (hostSettings?.ue4ss === false) {
+        squadHintZh = "未检测到前置组件：请先在游戏目录安装剑星专用 SB-UE4SS 1.3，再在「设置」页点击「安装」。";
+        squadHintEn = "SB-UE4SS 1.3 not detected: install SB-UE4SS 1.3 in the game folder first, then click Install in Settings.";
+      } else if (hostSettings?.installed === false) {
+        squadHintZh = "同伴模组尚未安装：请先退出游戏，在「设置」页点击「安装」后再启动游戏。";
+        squadHintEn = "Mod not installed yet: close the game, click Install in Settings, then launch Stellar Blade.";
+      } else if (hostSettings?.gameRunning === true) {
+        squadHintZh = "游戏已运行但尚未连上：请先读档进入可操作画面；若仍无反应，请确认已安装 SB-UE4SS 1.3 并在「设置」页完成安装。";
+        squadHintEn = "Game is running without a link: load into gameplay first. If it stays offline, confirm SB-UE4SS 1.3 is installed and Install was clicked in Settings.";
+      } else {
+        squadHintZh = `游戏里直接按 ${keyList} 召唤或解散，手柄按住 ${mod} 再按${controls}。若进游戏读档后仍显示未连接，请确认已装好 SB-UE4SS 1.3 且已在「设置」页点击「安装」。`;
+        squadHintEn = `Press ${keyList} in game to summon or dismiss. On a controller, hold ${mod} and press the assigned button. If it stays offline in game, confirm SB-UE4SS 1.3 is installed and Install was clicked in Settings.`;
+      }
+      $("#squad-hint").innerHTML = t(squadHintZh, squadHintEn);
       const perf = snapshot.connected && snapshot.status?.perf?.last10s;
       $("#ms").textContent = Number.isFinite(perf?.pump?.avg) ? `${perf.pump.avg.toFixed(2)} ms` : "—";
       $("#frame").textContent = Number.isFinite(perf?.frameGap?.avg) ? `${perf.frameGap.avg.toFixed(1)} ms` : "—";

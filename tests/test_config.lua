@@ -34,7 +34,7 @@ assert(defaults.keys.keyboard.scarlet == "F8" and defaults.keys.keyboard.recall_
 assert(defaults.keys.gamepad.modifier == "Gamepad_LeftShoulder" and defaults.keys.gamepad.raven == "Gamepad_DPad_Left")
 assert(defaults.keys.gamepad.tachy == "Gamepad_DPad_Up" and defaults.keys.gamepad.scarlet == "Gamepad_DPad_Right")
 assert(defaults.keys.gamepad.recall_all == "Gamepad_DPad_Down")
-assert(defaults.keys.keyboard.hold_all == "F10" and defaults.keys.gamepad.hold_all == "Gamepad_FaceButton_Top")
+assert(defaults.keys.keyboard.hold_all == "F10" and defaults.keys.gamepad.hold_all == "None")
 for _, extra in ipairs({"summon_all", "dismiss_all", "cycle_stance", "toggle_pass_through", "summon_last_codex", "clear_codex"}) do
     assert(defaults.keys.keyboard[extra] == "None" and defaults.keys.gamepad[extra] == "None")
 end
@@ -72,7 +72,7 @@ end
 assert(config.keys.keyboard.raven == "F11" and config.keys.keyboard.recall_all == "K")
 assert(config.keys.keyboard.tachy == "F7" and config.keys.gamepad.raven == "Gamepad_DPad_Left")
 assert(config.keys.gamepad.modifier == "Gamepad_RightShoulder" and config.keys.gamepad.tachy == "Gamepad_FaceButton_Top")
-assert(config.keys.keyboard.hold_all == "F10" and config.keys.gamepad.hold_all == "Gamepad_FaceButton_Right")
+assert(config.keys.keyboard.hold_all == "F10" and config.keys.gamepad.hold_all == "None")
 assert(Config.parse('{"default_stance":"passive"}').default_stance == "passive")
 
 local extended = [[{

@@ -7,27 +7,35 @@
 <table>
   <thead>
     <tr>
-      <th width="50%">⬇️ 下载最新版 · v2.3.3（中文）</th>
-      <th width="50%">⬇️ Download Latest · v2.3.3 (English)</th>
+      <th width="50%">⬇️ 下载最新版（中文直链）</th>
+      <th width="50%">⬇️ Download Latest Release (English)</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>
-        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-win64.zip">📦 下载完整桌面版（推荐 · Win64.zip）</a></strong><br>
-        含中英双语桌面助手 + 游戏内 MOD + 使用说明，一键安装与在线更新。</p>
-        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-manual.zip">🗂️ 下载纯手动安装包（Manual.zip）</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">查看最新发行页</a></p>
-        <p><sub>🔄 已安装旧版的用户可直接在桌面助手「设置 → 模组更新与公告」查看更新内容并一键升级或回退版本。</sub></p>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-Win64.zip">📦 下载完整桌面版（推荐 · StellarCompanions-Win64.zip）</a></strong><br>
+        含中英双语桌面助手（<code>StellarBladeCompanions.exe</code>）+ 605 单位图鉴 + 游戏内 MOD，支持一键安装、热键录制与在线更新。</p>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-Manual.zip">🗂️ 下载纯 Lua 离线脚本包（StellarCompanions-Manual.zip）</a></strong><br>
+        100% 纯文本脚本（零 <code>.exe</code> / <code>.dll</code>、零联网），自带 <code>Runtime/config.json</code> 记事本改键配置 · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">查看最新发行页</a></p>
+        <p><sub>🔄 已安装旧版桌面助手的用户，可直接在助手「设置 → 模组更新与公告」一键检测并升级或回退版本。</sub></p>
       </td>
       <td>
-        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-win64.zip">📦 Download Full Package (Recommended · Win64.zip)</a></strong><br>
-        Includes the bilingual Desktop Assistant + In-Game Mod + User Guide.</p>
-        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-manual.zip">🗂️ Download Manual Archive (Manual.zip)</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">Latest Release Page</a></p>
-        <p><sub>🔄 Already installed? Open <strong>Settings → Mod updates &amp; bulletin</strong> in the assistant to view release notes, update, or roll back versions.</sub></p>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-Win64.zip">📦 Download Full Desktop Package (Recommended · Win64.zip)</a></strong><br>
+        Includes <code>StellarBladeCompanions.exe</code> bilingual Desktop Assistant + 605-unit Codex + one-click install &amp; auto-updater.</p>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-Manual.zip">🗂️ Download Pure-Lua Offline Archive (Manual.zip)</a></strong><br>
+        100% plain-text scripts (zero <code>.exe</code> / <code>.dll</code> binaries, zero network access) with Notepad-ready <code>Runtime/config.json</code> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">Latest Release Page</a></p>
+        <p><sub>🔄 Already installed? Open <strong>Settings → Mod updates &amp; bulletin</strong> in the assistant to update or roll back in one click.</sub></p>
       </td>
     </tr>
   </tbody>
 </table>
+
+> [!IMPORTANT]
+> **新手下载防呆提示 / Beginner Download Notice**
+> - **请勿点击本页右上角绿色的 `Code -> Download ZIP` 按钮！** 那是未编译的源代码仓库，里面**没有** `StellarBladeCompanions.exe` 桌面程序。请直接点击上方表格中的下载链接（或在右侧 **Releases → Assets** 中下载）。
+> - **Do NOT click the green `Code -> Download ZIP` button at the top-right of GitHub!** That downloads uncompiled source code without `StellarBladeCompanions.exe`. Always use the direct links in the table above (or **Releases → Assets**).
+> - **前置必装 / Required Loader**：无论选择完整桌面版还是纯 Lua 离线版，游戏目录都必须安装剑星专用 **SB-UE4SS 1.3**（位于 `SB\Binaries\Win64\ue4ss`；旧版 UE4SS 无法加载脚本，会导致进游戏后按键无反应或显示“游戏未连接”）。
 
 ![Stellar Companions Desktop Assistant](docs/images/squad.png)
 
@@ -59,11 +67,11 @@
 
 ### 三步快速安装
 
-1. 点击上方下载 **`StellarCompanions-2.3.3-win64.zip`** 并解压到任意文件夹。
-2. 运行 **`StellarBladeCompanions.exe`**，在 **「设置」** 页确认游戏目录后点击 **「安装」**。
+1. 点击上方下载 **`StellarCompanions-Win64.zip`** 并解压到任意文件夹。
+2. 运行 **`StellarBladeCompanions.exe`**，在 **「设置」** 页确认游戏目录与 `SB-UE4SS 1.3` 状态后点击 **「安装」**。
 3. 启动游戏并读档进入场景即可使用（保持桌面助手在后台运行可实时调整参数并显示游戏内提示）。
 
-> **手动安装**：下载 `StellarCompanions-2.3.3-manual.zip`，将其中的 `StellarCompanions` 文件夹解压至 `游戏目录\SB\Binaries\Win64\ue4ss\Mods\`，并在同目录 `mods.txt` 中添加一行 `StellarCompanions : 1`。详细说明请参阅 [使用说明](docs/使用说明.md)。
+> **纯 Lua 离线手动安装**：下载 `StellarCompanions-Manual.zip`（纯文本脚本，不含任何 `.exe` / `.dll`），将其中的 `StellarCompanions` 文件夹解压至 `游戏目录\SB\Binaries\Win64\ue4ss\Mods\`，并在同目录 `mods.txt` 中添加一行 `StellarCompanions : 1`。如需修改或解绑快捷键，直接用记事本编辑 `StellarCompanions\Runtime\config.json`（详见包内 `HOW_TO_CHANGE_KEYS.txt` 或 [使用说明](docs/使用说明.md)）。
 
 ### 默认快捷键
 
@@ -73,8 +81,8 @@
 | 召唤 / 解散 迅驰 | `F7` | 按住 `LB` + `十字键上` |
 | 召唤 / 解散 红莲 | `F8` | 按住 `LB` + `十字键右` |
 | 全体召回到身边 | `F9` | 按住 `LB` + `十字键下` |
-| 全体原地待命 / 继续跟随 | `F10` | 按住 `LB` + `Y` |
-| 全体召唤 / 全体解散 / 切换指令 / 切换穿透 / 图鉴重召与清理 | 可在助手「热键」页录制绑定 | 可在助手「热键」页录制绑定 |
+| 全体原地待命 / 继续跟随 | `F10` | 默认未设置（避让原版 `LB + Y` 贝塔技能，可自由绑定） |
+| 全体召唤 / 全体解散 / 切换指令 / 切换穿透 / 图鉴重召与清理 | 可在助手「热键」页或 `config.json` 绑定 | 可在助手「热键」页或 `config.json` 绑定 |
 
 ### 使用贴士
 
@@ -109,11 +117,11 @@
 
 ### Quick Installation
 
-1. Download **`StellarCompanions-2.3.3-win64.zip`** from the download box at the top of this page and extract it anywhere.
-2. Launch **`StellarBladeCompanions.exe`**, verify your game folder on the **Settings** tab, and click **Install**.
+1. Download **`StellarCompanions-Win64.zip`** from the download box at the top of this page and extract it anywhere.
+2. Launch **`StellarBladeCompanions.exe`**, verify your game folder and `SB-UE4SS 1.3` status on the **Settings** tab, and click **Install**.
 3. Start *Stellar Blade* and load into any save—keep the assistant open if you want live tuning or in-game hotkey notices.
 
-> **Manual Installation**: Extract `StellarCompanions` from `StellarCompanions-2.3.3-manual.zip` into `<Game Folder>\SB\Binaries\Win64\ue4ss\Mods\` and add `StellarCompanions : 1` to `mods.txt` in that same `Mods` folder.
+> **Pure-Lua Manual Installation**: Extract `StellarCompanions` from `StellarCompanions-Manual.zip` (100% plain-text scripts, zero `.exe` / `.dll` files) into `<Game Folder>\SB\Binaries\Win64\ue4ss\Mods\` and add `StellarCompanions : 1` to `mods.txt` in that same `Mods` folder. To customize or unbind hotkeys without the desktop app, edit `StellarCompanions\Runtime\config.json` in Notepad (see `HOW_TO_CHANGE_KEYS.txt` inside the archive).
 
 ### Default Hotkeys
 
@@ -123,8 +131,8 @@
 | Summon / Dismiss Tachy | `F7` | Hold `LB` + `D-Pad Up` |
 | Summon / Dismiss Scarlet | `F8` | Hold `LB` + `D-Pad Right` |
 | Recall All to EVE | `F9` | Hold `LB` + `D-Pad Down` |
-| Hold Position / Resume Follow | `F10` | Hold `LB` + `Y` |
-| Summon All / Dismiss All / Cycle Stance / Walk-Through / Codex Repeat & Clear | Bindable on the **Hotkeys** tab | Bindable on the **Hotkeys** tab |
+| Hold Position / Resume Follow | `F10` | Unbound by default (avoids native `LB + Y` Beta Skill; bindable) |
+| Summon All / Dismiss All / Cycle Stance / Walk-Through / Codex Repeat & Clear | Bindable on **Hotkeys** tab or `config.json` | Bindable on **Hotkeys** tab or `config.json` |
 
 ---
 
@@ -133,8 +141,8 @@
 Requires Python 3.10+, .NET Framework 4.8 (`csc.exe` included with Windows), `texlua` on `PATH` (for offline Lua unit tests), and the `Microsoft.Web.WebView2` NuGet `.nupkg` archive.
 
 ```bash
-python tools/run_tests.py                                      # Run offline unit tests
-python tools/build.py --version 2.3.3 --sdk <WebView2 .nupkg>  # Build release archives into dist/
+python tools/run_tests.py                        # Run offline unit tests
+python tools/build.py --sdk <WebView2 .nupkg>    # Build release archives into dist/
 ```
 
 | Folder / 目录 | Contents / 说明 |

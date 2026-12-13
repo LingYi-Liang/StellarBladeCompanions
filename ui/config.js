@@ -13,8 +13,7 @@
   };
   const holdKeys = {
     keyboard: ["F10", "F11", "F12", "F5", "F4", "F3"],
-    gamepad: ["Gamepad_FaceButton_Top", "Gamepad_FaceButton_Right", "Gamepad_FaceButton_Left",
-      "Gamepad_FaceButton_Bottom", "Gamepad_RightShoulder", "Gamepad_LeftThumbstick", "Gamepad_RightThumbstick"],
+    gamepad: [],
   };
 
   function bindings(defaultKeys, inputKeys, device) {

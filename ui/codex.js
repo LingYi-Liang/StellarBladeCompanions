@@ -46,6 +46,7 @@
     const filters = $("#codex-filters");
     const roleGroup = $("#codex-roles");
     const clearButton = $("#codex-clear");
+    const offlineHint = $("#codex-offline-hint");
     const empty = $("#codex-empty");
     const template = $("#codex-card");
     const squadRow = $("#squad-guest");
@@ -325,6 +326,22 @@
           t("只跟随（暂无法参战）", "Follow only (combat unavailable)") : t(...followOnly);
       }
       renderExtraGuests(snap, activeGuests.slice(1));
+      if (offlineHint) {
+        offlineHint.hidden = Boolean(snap.connected);
+        if (!snap.connected) {
+          const hs = snap.settings;
+          const needsInstall = hs?.gameFound === false || hs?.ue4ss === false || hs?.installed === false;
+          const text = needsInstall
+            ? t("当前可离线浏览图鉴；召唤前请先在游戏目录安装 SB-UE4SS 1.3，前往「设置」页点击「安装」，再启动游戏读档进入场景。",
+                "You can browse the Codex offline. To summon, install SB-UE4SS 1.3 in the game folder, click Install in Settings, then launch the game and load a save.")
+            : hs?.gameRunning === true
+              ? t("检测到游戏正在运行但尚未连接：请先读档进入可操作画面；若按钮仍灰置无反应，请确认使用的是剑星专用 SB-UE4SS 1.3（旧版无法生效）且已在「设置」页点击「安装」。",
+                  "Stellar Blade is running without a link: load into gameplay first. If summon buttons stay disabled, confirm SB-UE4SS 1.3 is installed (older builds do not work) and Install was clicked in Settings.")
+              : t("当前可离线浏览 605 个单位；启动游戏并读档后即可直接点击召唤（若进游戏后仍无法召唤，请确认已安装 SB-UE4SS 1.3 且已在「设置」页完成安装）。",
+                  "Browse all 605 units offline; launch Stellar Blade and load a save to summon (if summoning stays disabled in game, confirm SB-UE4SS 1.3 is installed and Install was clicked in Settings).");
+          if (offlineHint.textContent !== text) offlineHint.textContent = text;
+        }
+      }
 
       if (!shown) return;
       const nextKey = JSON.stringify([api.language(), activeGuests.map(g => [g.id, g.row, g.canFight, g.state]),

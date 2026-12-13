@@ -132,6 +132,7 @@ async function mockChecks(browser) {
     await page.locator('[data-scenario="offline"]').click();
     await page.locator("#tab-squad").click();
     assert.equal(await page.locator("#link-state").textContent(), "游戏未连接");
+    assert.match(await page.locator("#squad-hint").textContent(), /SB-UE4SS 1\.3/);
     assert.equal(await page.locator(selector("raven")).isDisabled(), true);
     assert.equal(await page.locator("[data-all]:disabled").count(), 4);
     await page.locator("#tab-settings").click();
@@ -319,6 +320,7 @@ async function codexChecks(browser) {
     await codexTab.press("ArrowRight");
     assert.equal(await page.getByRole("tab", {name: "Hotkeys"}).getAttribute("aria-selected"), "true");
     await codexTab.click();
+    assert.equal(await page.locator("#codex-offline-hint").isHidden(), true);
     const search = page.getByRole("searchbox", {name: "Search characters"});
     const visibleCards = page.locator(".codex-card:visible");
     const catalog = await page.evaluate(() => {
@@ -389,6 +391,7 @@ async function codexChecks(browser) {
     assert.equal(await guest.locator(".state").textContent(), "Guest · Fighting · 4.3 m");
 
     await codexTab.click();
+    assert.equal(await page.locator("#codex-offline-hint").isHidden(), true);
     await page.evaluate(() => window.publishGuestCapability("spawning", false));
     assert.equal(await mixedCard.locator(".codex-combat").textContent(), "Can fight (experimental)");
     await page.evaluate(() => window.publishGuestCapability("following", false, "tree_unavailable"));
@@ -405,6 +408,7 @@ async function codexChecks(browser) {
     ]);
 
     await codexTab.click();
+    assert.equal(await page.locator("#codex-offline-hint").isHidden(), true);
     await page.locator('#codex-roles [data-role="enemy"]').click();
     await mixedCard.getByRole("button", {name: /Summon .* as enemy/}).click();
     const clearBtn = page.locator("#codex-clear");
@@ -416,6 +420,8 @@ async function codexChecks(browser) {
 
     await page.evaluate(() => window.publishGuestState("zh", "playable", false));
     await page.getByRole("tab", {name: "图鉴"}).click();
+    assert.equal(await page.locator("#codex-offline-hint").isHidden(), false);
+    assert.match(await page.locator("#codex-offline-hint").textContent(), /SB-UE4SS 1\.3/);
     await page.getByRole("searchbox", {name: "搜索角色"}).fill(catalog.mixed.labels.en);
     const translated = visibleCards.filter({has: page.getByRole("heading", {name: catalog.mixed.labels.zh, exact: true})});
     assert.equal(await translated.getByRole("button", {name: /召唤/}).isDisabled(), true);

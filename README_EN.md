@@ -5,27 +5,35 @@
 <table>
   <thead>
     <tr>
-      <th width="50%">⬇️ Download Latest · v2.3.3 (English)</th>
-      <th width="50%">⬇️ 下载最新版 · v2.3.3（中文）</th>
+      <th width="50%">⬇️ Download Latest Release (English)</th>
+      <th width="50%">⬇️ 下载最新版（中文直链）</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>
-        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-win64.zip">📦 Download Full Package (Recommended · Win64.zip)</a></strong><br>
-        Includes the bilingual Desktop Assistant + In-Game Mod + User Guide.</p>
-        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-manual.zip">🗂️ Download Manual Archive (Manual.zip)</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">Latest Release Page</a></p>
-        <p><sub>🔄 Already installed? Open <strong>Settings → Mod updates &amp; bulletin</strong> in the assistant to view release notes, update, or roll back versions.</sub></p>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-Win64.zip">📦 Download Full Desktop Package (Recommended · Win64.zip)</a></strong><br>
+        Includes <code>StellarBladeCompanions.exe</code> bilingual Desktop Assistant + 605-unit Codex + one-click install &amp; auto-updater.</p>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-Manual.zip">🗂️ Download Pure-Lua Offline Archive (Manual.zip)</a></strong><br>
+        100% plain-text scripts (zero <code>.exe</code> / <code>.dll</code> binaries, zero network access) with Notepad-ready <code>Runtime/config.json</code> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">Latest Release Page</a></p>
+        <p><sub>🔄 Already installed? Open <strong>Settings → Mod updates &amp; bulletin</strong> in the assistant to update or roll back in one click.</sub></p>
       </td>
       <td>
-        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-win64.zip">📦 下载完整桌面版（推荐 · Win64.zip）</a></strong><br>
-        含中英双语桌面助手 + 游戏内 MOD + 使用说明，一键安装与在线更新。</p>
-        <p><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-2.3.3-manual.zip">🗂️ 下载纯手动安装包（Manual.zip）</a> · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">查看最新发行页</a></p>
-        <p><sub>🔄 已安装旧版的用户可直接在桌面助手「设置 → 模组更新与公告」查看更新内容并一键升级或回退版本。</sub></p>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-Win64.zip">📦 下载完整桌面版（推荐 · StellarCompanions-Win64.zip）</a></strong><br>
+        含中英双语桌面助手（<code>StellarBladeCompanions.exe</code>）+ 605 单位图鉴 + 游戏内 MOD，支持一键安装、热键录制与在线更新。</p>
+        <p><strong><a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest/download/StellarCompanions-Manual.zip">🗂️ 下载纯 Lua 离线脚本包（StellarCompanions-Manual.zip）</a></strong><br>
+        100% 纯文本脚本（零 <code>.exe</code> / <code>.dll</code>、零联网），自带 <code>Runtime/config.json</code> 记事本改键配置 · <a href="https://github.com/LingYi-Liang/StellarBladeCompanions/releases/latest">查看最新发行页</a></p>
+        <p><sub>🔄 已安装旧版桌面助手的用户，可直接在助手「设置 → 模组更新与公告」一键检测并升级或回退版本。</sub></p>
       </td>
     </tr>
   </tbody>
 </table>
+
+> [!IMPORTANT]
+> **Beginner Download Notice / 新手下载防呆提示**
+> - **Do NOT click the green `Code -> Download ZIP` button at the top-right of GitHub!** That downloads uncompiled source code without `StellarBladeCompanions.exe`. Always download **`StellarCompanions-Win64.zip`** or **`StellarCompanions-Manual.zip`** from the links above (or **Releases → Assets**).
+> - **请勿点击右上角绿色的 `Code -> Download ZIP`！** 那是未编译的源代码仓库，不含 `StellarBladeCompanions.exe`，请使用上方表格中的直链下载。
+> - **Required Loader / 前置必装**: Both packages require **SB-UE4SS 1.3** installed at `<Game Folder>\SB\Binaries\Win64\ue4ss` (older UE4SS builds cannot load the scripts and will stay offline in game).
 
 ![Stellar Companions Desktop Assistant](docs/images/squad.png)
 
@@ -55,11 +63,11 @@
 
 ## Quick Installation
 
-1. Download **`StellarCompanions-2.3.3-win64.zip`** from the download box above and extract it anywhere.
-2. Launch **`StellarBladeCompanions.exe`**, verify your game folder on the **Settings** tab, and click **Install**.
+1. Download **`StellarCompanions-Win64.zip`** from the download box above and extract it anywhere.
+2. Launch **`StellarBladeCompanions.exe`**, verify your game folder and `SB-UE4SS 1.3` status on the **Settings** tab, and click **Install**.
 3. Start *Stellar Blade* and load into any save—keep the assistant open if you want live tuning or in-game hotkey notices.
 
-> **Manual Installation**: Extract `StellarCompanions` from `StellarCompanions-2.3.3-manual.zip` into `<Game Folder>\SB\Binaries\Win64\ue4ss\Mods\` and add `StellarCompanions : 1` to `mods.txt` in that same `Mods` folder.
+> **Pure-Lua Manual Installation**: Extract `StellarCompanions` from `StellarCompanions-Manual.zip` (100% plain-text scripts, zero `.exe` / `.dll` files) into `<Game Folder>\SB\Binaries\Win64\ue4ss\Mods\` and add `StellarCompanions : 1` to `mods.txt` in that same `Mods` folder. To customize or unbind hotkeys without the desktop app, edit `StellarCompanions\Runtime\config.json` in Notepad (see `HOW_TO_CHANGE_KEYS.txt` inside the archive).
 
 ## Default Hotkeys
 
@@ -69,8 +77,8 @@
 | Summon / Dismiss Tachy | `F7` | Hold `LB` + `D-Pad Up` |
 | Summon / Dismiss Scarlet | `F8` | Hold `LB` + `D-Pad Right` |
 | Recall All to EVE | `F9` | Hold `LB` + `D-Pad Down` |
-| Hold Position / Resume Follow | `F10` | Hold `LB` + `Y` |
-| Summon All / Dismiss All / Cycle Stance / Walk-Through / Codex Repeat & Clear | Bindable on the **Hotkeys** tab | Bindable on the **Hotkeys** tab |
+| Hold Position / Resume Follow | `F10` | Unbound by default (avoids native `LB + Y` Beta Skill; bindable) |
+| Summon All / Dismiss All / Cycle Stance / Walk-Through / Codex Repeat & Clear | Bindable on **Hotkeys** tab or `config.json` | Bindable on **Hotkeys** tab or `config.json` |
 
 ## Notes
 
@@ -80,8 +88,8 @@
 ## Build from Source
 
 ```bash
-python tools/run_tests.py                                      # Run offline unit tests
-python tools/build.py --version 2.3.3 --sdk <WebView2 .nupkg>  # Build release archives into dist/
+python tools/run_tests.py                        # Run offline unit tests
+python tools/build.py --sdk <WebView2 .nupkg>    # Build release archives into dist/
 ```
 
 ## Disclaimer

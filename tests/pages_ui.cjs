@@ -29,7 +29,7 @@ async function checkPages(browser) {
   const holdPad = page.locator('[data-bind="gamepad:hold_all"]');
   const bindingNote = page.locator("[data-binding-note]");
   assert.equal(await holdKey.locator("kbd").textContent(), "F10");
-  assert.deepEqual(await holdPad.locator("kbd").allTextContents(), ["LB", "Y"]);
+  assert.deepEqual(await holdPad.locator("kbd").allTextContents(), ["未设置"]);
   await ravenKey.click();
   await page.keyboard.press("F7");
   assert.match(await bindingNote.textContent(), /已用于「迅驰」/);
@@ -71,7 +71,7 @@ async function checkPages(browser) {
   await page.waitForFunction(() => {
     const keys = JSON.parse(localStorage.getItem("stellar-mock-config"))?.keys;
     return keys.keyboard.raven === "F6" && keys.gamepad.modifier === "Gamepad_LeftShoulder" &&
-      keys.keyboard.hold_all === "F10" && keys.gamepad.hold_all === "Gamepad_FaceButton_Top";
+      keys.keyboard.hold_all === "F10" && keys.gamepad.hold_all === "None";
   });
   const cycleKey = page.locator('[data-bind="keyboard:cycle_stance"]');
   assert.equal(await cycleKey.locator("kbd").textContent(), "未设置");
@@ -147,7 +147,7 @@ async function checkPages(browser) {
     return [config.keys.keyboard.raven, config.keys.keyboard.hold_all, config.keys.gamepad.hold_all,
       config.companions.raven.survival.regen_rate, "stale_root_flag" in config,
       "stale_comp_flag" in config.companions.raven, "stale_key" in config.keys.keyboard];
-  }), ["F10", "F12", "Gamepad_FaceButton_Right", 10, false, false, false]);
+  }), ["F10", "F12", "None", 10, false, false, false]);
   await drone.click();
   await restoreSquad.click();
   await page.waitForFunction(() => {
@@ -170,17 +170,21 @@ async function checkPages(browser) {
   await page.getByText("已安装 · 2.0.1", { exact: true }).waitFor();
   await page.locator('[data-operation="rollback"]').click();
   await page.getByText("已安装 · 2.0.0", { exact: true }).waitFor();
+  assert.match(await page.locator("[data-ue4ss-note]").textContent(), /SB-UE4SS 1\.3/);
   await page.locator('[data-operation="uninstall"]').click();
   await page.getByText("未安装", { exact: true }).waitFor();
+  await page.locator("#tab-squad").click();
+  assert.match(await page.locator("#squad-hint").textContent(), /设置.*安装/);
+  await page.locator("#tab-settings").click();
   await page.locator('[data-operation="install"]').click();
   await page.getByText("已安装 · 2.0.0", { exact: true }).waitFor();
   assert.equal(await page.locator(".aux-bulletin").evaluate(el => el.open), true);
-  assert.equal(await page.locator(".aux-bulletin .bulletin-lead").textContent(), "同伴免受击与防发呆彻底修复、击退硬直衰减开关、红莲去粉光与地图零特效残留及 R2 热键绑定");
+  assert.equal(await page.locator(".aux-bulletin .bulletin-lead").textContent(), "手柄 LB+Y 贝塔技能冲突修复、纯手动包开箱记事本改键、连接排查提示与永久下载直链");
   await page.locator("[data-check-online]").click();
   await page.locator(".aux-offer").waitFor();
-  await page.locator('.aux-offer [data-apply-version="2.3.6"]').click();
-  await page.getByText("已安装 · 2.3.6", { exact: true }).waitFor();
-  assert.match(await page.locator("#brand-sub").textContent(), /v2\.3\.6/);
+  await page.locator('.aux-offer [data-apply-version="2.3.7"]').click();
+  await page.getByText("已安装 · 2.3.7", { exact: true }).waitFor();
+  assert.match(await page.locator("#brand-sub").textContent(), /v2\.3\.7/);
   const history = page.locator(".aux-history");
   await history.locator("> summary").click();
   await history.locator('[data-apply-version="2.3.6-beta-2"]').click();
